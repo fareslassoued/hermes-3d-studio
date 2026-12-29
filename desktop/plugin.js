@@ -1,8 +1,18 @@
-import { PANES_AREA, SandboxedFrame, host, useQuery, useTheme } from '@hermes/plugin-sdk'
+import * as sdk from '@hermes/plugin-sdk'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const PLUGIN_ID = 'bambu-lab'
+const PANES_AREA = sdk.PANES_AREA
+const SandboxedFrame = sdk.SandboxedFrame
+const host = sdk.host
+const useQuery = sdk.useQuery
+const useTheme = sdk.useTheme
+
+const DESIGN_ATTR_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+const POLL_INTERVAL_MS = 2000
+
+const $paneSelectedDesign = typeof sdk.atom === 'function' ? sdk.atom(null) : null
 
 const THEME_VARS = [
   '--ui-text-primary',
@@ -18,6 +28,34 @@ const THEME_VARS = [
   '--accent',
   '--border'
 ]
+
+function setPaneSelectedDesign(name) {
+  if ($paneSelectedDesign && typeof $paneSelectedDesign.set === 'function') {
+    $paneSelectedDesign.set(name)
+  }
+}
+
+function usePaneSelectedDesign() {
+  if (typeof sdk.useValue === 'function' && $paneSelectedDesign) {
+    return sdk.useValue($paneSelectedDesign)
+  }
+  return null
+}
+
+function usePaneVisibility(paneId) {
+  const visibilityAtom = useMemo(() => {
+    if (!sdk.host || typeof sdk.host.paneVisibility !== 'function') return null
+    try {
+      return sdk.host.paneVisibility(paneId)
+    } catch (_err) {
+      return null
+    }
+  }, [paneId])
+  if (typeof sdk.useValue === 'function' && visibilityAtom) {
+    return sdk.useValue(visibilityAtom)
+  }
+  return null
+}
 
 function readThemeVars() {
   const styles = getComputedStyle(document.documentElement)
@@ -50,7 +88,12 @@ function encodeName(value) {
 
 function buildRestCall(action, payload) {
   const data = payload && typeof payload === 'object' ? payload : {}
-  const name = typeof data.name === 'string' ? data.name : typeof data.design === 'string' ? data.design : ''
+  const name =
+    typeof data.name === 'string'
+      ? data.name
+      : typeof data.design === 'string'
+        ? data.design
+        : ''
   if (action === 'designs') {
     return {
       path: `/designs${data.includeExamples ? '?include_examples=1' : ''}`,
@@ -75,7 +118,10 @@ function buildRestCall(action, payload) {
       path: '/render',
       opts: {
         method: 'POST',
-        body: { design: name, params: data.params && typeof data.params === 'object' ? data.params : {} },
+        body: {
+          design: name,
+          params: data.params && typeof data.params === 'object' ? data.params : {}
+        },
         timeoutMs: 70000
       }
     }
@@ -85,7 +131,10 @@ function buildRestCall(action, payload) {
       path: '/save',
       opts: {
         method: 'POST',
-        body: { design: name, params: data.params && typeof data.params === 'object' ? data.params : {} },
+        body: {
+          design: name,
+          params: data.params && typeof data.params === 'object' ? data.params : {}
+        },
         timeoutMs: 70000
       }
     }
@@ -189,7 +238,8 @@ function formatParamValue(value) {
 function formatAskHermesBlock(data) {
   const payload = data && typeof data === 'object' ? data : {}
   const lines = ['[3D model tweak request]']
-  const design = typeof payload.design === 'string' && payload.design ? payload.design : 'unknown'
+  const design =
+    typeof payload.design === 'string' && payload.design ? payload.design : 'unknown'
   const params = payload.params && typeof payload.params === 'object' ? payload.params : {}
   const changed = Array.isArray(params.changed) ? params.changed : []
   let designLine = `design: ${design}`
@@ -236,7 +286,8 @@ function BackendUnavailable({ onRetry }) {
         children: '3D backend unavailable'
       }),
       jsx('div', {
-        children: 'Enable the bambu-lab plugin for this agent and make sure its dashboard backend is mounted on the gateway.'
+        children:
+          'Enable the bambu-lab plugin for this agent and make sure its dashboard backend is mounted on the gateway.'
       }),
       jsx('button', {
         type: 'button',
@@ -274,33 +325,42 @@ const badgeStyle = {
   whiteSpace: 'nowrap'
 }
 
-function ViewerPane({ ctx }) {
-  const frameRef = useRef(null)
-  const readyRef = useRef(false)
-  const onMessageRef = useRef(null)
-  const copyExampleRef = useRef(null)
-  const selectedRef = useRef(null)
-  const theme = useTheme()
-  const resolvedMode = theme?.resolvedMode || theme?.mode || 'dark'
-  const themeName = theme?.themeName || ''
-  const [selectedDesign, setSelectedDesign] = useState(null)
-  const [copying, setCopying] = useState(false)
-  const [viewerStatus, setViewerStatus] = useState({ status: 'idle', message: '' })
-  const [dirtyInfo, setDirtyInfo] = useState({ dirty: false, changed: [], sourceDirty: false })
-
-  const bundleQuery = useQuery({
+function useViewerBundle(ctx) {
+  return useQuery({
     queryKey: [PLUGIN_ID, 'viewer-bundle'],
     queryFn: () => ctx.rest('/viewer-bundle', { timeoutMs: 20000 }),
     staleTime: Infinity,
     retry: false
   })
+}
 
-  const designsQuery = useQuery({
-    queryKey: [PLUGIN_ID, 'designs'],
-    queryFn: () => ctx.rest('/designs', { timeoutMs: 30000 }),
-    staleTime: 5000,
-    retry: false
-  })
+function ViewerBridge({
+  ctx,
+  design,
+  compact = false,
+  sessionId = null,
+  reloadSignal = 0,
+  onStatus,
+  onDirty,
+  onRefreshDesigns
+}) {
+  const frameRef = useRef(null)
+  const readyRef = useRef(false)
+  const onMessageRef = useRef(null)
+  const designRef = useRef(design || null)
+  const dirtyRef = useRef({ dirty: false, changed: [], sourceDirty: false })
+  const baselineRef = useRef(null)
+  const pendingSignatureRef = useRef(null)
+  const pollInFlightRef = useRef(false)
+  const lastReloadSignalRef = useRef(reloadSignal)
+  const theme = useTheme()
+  const resolvedMode = theme?.resolvedMode || theme?.mode || 'dark'
+  const themeName = theme?.themeName || ''
+  const [updateNotice, setUpdateNotice] = useState(false)
+  const paneVisible = usePaneVisibility(`${PLUGIN_ID}:viewer`)
+  const bundleQuery = useViewerBundle(ctx)
+
+  designRef.current = design || null
 
   const dataUrl = useMemo(() => {
     const html = bundleQuery.data?.html
@@ -308,10 +368,7 @@ function ViewerPane({ ctx }) {
     return htmlToDataUrl(html)
   }, [bundleQuery.data])
 
-  const designs = Array.isArray(designsQuery.data?.designs) ? designsQuery.data.designs : []
-  const selectedInfo = designs.find(item => item.name === selectedDesign) || null
-
-  const postToFrame = useCallback((message) => {
+  const postToFrame = useCallback(message => {
     const win = frameRef.current?.contentWindow
     if (!win) return
     win.postMessage(message, '*')
@@ -327,15 +384,366 @@ function ViewerPane({ ctx }) {
   }, [postToFrame, resolvedMode])
 
   const postDesign = useCallback(
-    (name) => {
+    name => {
       if (!name) return
-      postToFrame({ source: 'bambu-host', type: 'design', design: name })
+      postToFrame({
+        source: 'bambu-host',
+        type: 'design',
+        design: name,
+        compact: compact === true
+      })
     },
-    [postToFrame]
+    [compact, postToFrame]
   )
 
+  const readMetaSignature = useCallback(
+    async name => {
+      const meta = await ctx.rest(`/model/${encodeName(name)}/meta`, { timeoutMs: 30000 })
+      return `${(meta && meta.etag) || ''}|${(meta && meta.mtime_ms) || 0}|${(meta && meta.scad_mtime_ms) || 0}`
+    },
+    [ctx]
+  )
+
+  const seedBaseline = useCallback(
+    async name => {
+      const target = typeof name === 'string' && name ? name : designRef.current
+      if (!target) {
+        baselineRef.current = null
+        return
+      }
+      try {
+        const signature = await readMetaSignature(target)
+        if (designRef.current === target) {
+          baselineRef.current = signature
+          pendingSignatureRef.current = null
+          setUpdateNotice(false)
+        }
+      } catch (_err) {
+        // Transient meta read errors are retried on the next poll.
+      }
+    },
+    [readMetaSignature]
+  )
+
+  const pollMeta = useCallback(async () => {
+    const name = designRef.current
+    if (!name || pollInFlightRef.current) return
+    if (typeof sdk.useValue === 'function' && paneVisible === false) return
+    pollInFlightRef.current = true
+    try {
+      const signature = await readMetaSignature(name)
+      if (designRef.current !== name) return
+      if (baselineRef.current === null) {
+        baselineRef.current = signature
+        return
+      }
+      if (signature === baselineRef.current) return
+      if (!dirtyRef.current.dirty) {
+        baselineRef.current = signature
+        pendingSignatureRef.current = null
+        setUpdateNotice(false)
+        try {
+          if (onRefreshDesigns) await onRefreshDesigns()
+        } catch (_err) {
+          // Refreshing the design list is best-effort.
+        }
+        if (designRef.current === name) {
+          postToFrame({ source: 'bambu-host', type: 'reload', design: name })
+        }
+      } else {
+        pendingSignatureRef.current = signature
+        setUpdateNotice(true)
+      }
+    } catch (_err) {
+      // Ignore transient polling errors; the next tick retries.
+    } finally {
+      pollInFlightRef.current = false
+    }
+  }, [onRefreshDesigns, paneVisible, postToFrame, readMetaSignature])
+
+  onMessageRef.current = event => {
+    const frameWindow = frameRef.current?.contentWindow
+    if (!frameWindow || event.source !== frameWindow) return
+    const data = event.data
+    if (!data || typeof data !== 'object') return
+    if (data.source !== 'bambu-viewer') return
+
+    if (data.type === 'ready') {
+      readyRef.current = true
+      postTheme()
+      if (designRef.current) postDesign(designRef.current)
+      return
+    }
+    if (data.type === 'status') {
+      if (onStatus) {
+        onStatus(
+          typeof data.status === 'string' ? data.status : 'idle',
+          typeof data.message === 'string' ? data.message : ''
+        )
+      }
+      return
+    }
+    if (data.type === 'dirty') {
+      const info = {
+        dirty: Boolean(data.dirty),
+        changed: Array.isArray(data.changed) ? data.changed : [],
+        sourceDirty: Boolean(data.sourceDirty)
+      }
+      dirtyRef.current = info
+      if (onDirty) onDirty(info)
+      return
+    }
+    if (data.type === 'ask') {
+      const block = formatAskHermesBlock(data)
+      const targetSessionId = sessionId ?? null
+      ;(async () => {
+        try {
+          const ok = await host.composer.insertText(targetSessionId, block, { mode: 'block' })
+          if (ok) {
+            host.composer.focus(targetSessionId)
+            host.notify({
+              kind: 'success',
+              title: 'Added to chat composer',
+              message: 'Tweak request inserted — review and send it when ready.'
+            })
+          } else {
+            host.notify({
+              kind: 'warning',
+              title: 'No active chat composer',
+              message: 'Focus a chat composer and click Ask Hermes again.'
+            })
+          }
+        } catch (err) {
+          host.notify({
+            kind: 'error',
+            title: 'Unable to add to composer',
+            message:
+              err && typeof err.message === 'string' ? err.message : 'Composer request failed.'
+          })
+        }
+      })()
+      return
+    }
+    if (data.type === 'request') {
+      const id = data.id
+      const action = data.action
+      const payload = data.payload && typeof data.payload === 'object' ? data.payload : {}
+      ;(async () => {
+        try {
+          let result
+          if (action === 'copy-example') {
+            const name =
+              typeof payload.name === 'string'
+                ? payload.name
+                : typeof payload.design === 'string'
+                  ? payload.design
+                  : ''
+            result = await ctx.rest(`/examples/${encodeName(name)}/copy`, {
+              method: 'POST',
+              timeoutMs: 30000
+            })
+            if (onRefreshDesigns) {
+              try {
+                await onRefreshDesigns()
+              } catch (_err) {
+                // best-effort design list refresh
+              }
+            }
+            host.notify({
+              kind: 'success',
+              title: 'Copied example',
+              message: `Copied '${name}' into your workspace.`
+            })
+          } else {
+            const call = buildRestCall(action, payload)
+            result = await ctx.rest(call.path, call.opts)
+          }
+          if (action === 'save' || action === 'save-source' || action === 'copy-example') {
+            const targetName =
+              typeof payload.design === 'string' && payload.design
+                ? payload.design
+                : typeof payload.name === 'string' && payload.name
+                  ? payload.name
+                  : designRef.current
+            seedBaseline(targetName)
+          }
+          postToFrame({ source: 'bambu-host', type: 'response', id, ok: true, data: result })
+        } catch (err) {
+          postToFrame({
+            source: 'bambu-host',
+            type: 'response',
+            id,
+            ok: false,
+            error: normalizeRestError(err)
+          })
+        }
+      })()
+    }
+  }
+
+  useEffect(() => {
+    return ctx.addEventListener(window, 'message', event => {
+      if (onMessageRef.current) onMessageRef.current(event)
+    })
+  }, [ctx])
+
+  useEffect(() => {
+    readyRef.current = false
+  }, [dataUrl])
+
+  useEffect(() => {
+    if (readyRef.current) postTheme()
+  }, [themeName, resolvedMode, postTheme])
+
+  useEffect(() => {
+    designRef.current = design || null
+    baselineRef.current = null
+    pendingSignatureRef.current = null
+    setUpdateNotice(false)
+    dirtyRef.current = { dirty: false, changed: [], sourceDirty: false }
+    if (onDirty) onDirty(dirtyRef.current)
+    if (design) {
+      seedBaseline(design)
+      if (readyRef.current) postDesign(design)
+    }
+  }, [design, onDirty, postDesign, seedBaseline])
+
+  useEffect(() => {
+    if (!design) return undefined
+    const dispose = ctx.setInterval(() => {
+      pollMeta()
+    }, POLL_INTERVAL_MS)
+    return typeof dispose === 'function' ? dispose : undefined
+  }, [ctx, design, pollMeta])
+
+  useEffect(() => {
+    if (lastReloadSignalRef.current === reloadSignal) return
+    lastReloadSignalRef.current = reloadSignal
+    const name = designRef.current
+    if (!name) return
+    seedBaseline(name)
+    postToFrame({ source: 'bambu-host', type: 'reload', design: name })
+  }, [postToFrame, reloadSignal, seedBaseline])
+
+  const handleReloadFromDisk = useCallback(() => {
+    const name = designRef.current
+    if (pendingSignatureRef.current) baselineRef.current = pendingSignatureRef.current
+    pendingSignatureRef.current = null
+    setUpdateNotice(false)
+    if (!name) return
+    if (onRefreshDesigns) {
+      try {
+        onRefreshDesigns()
+      } catch (_err) {
+        // best-effort design list refresh
+      }
+    }
+    postToFrame({ source: 'bambu-host', type: 'reload', design: name })
+    seedBaseline(name)
+  }, [onRefreshDesigns, postToFrame, seedBaseline])
+
+  const handleDismissUpdate = useCallback(() => {
+    if (pendingSignatureRef.current) baselineRef.current = pendingSignatureRef.current
+    pendingSignatureRef.current = null
+    setUpdateNotice(false)
+  }, [])
+
+  if (bundleQuery.isLoading) {
+    return jsx('div', {
+      className: 'flex h-full items-center justify-center p-4 text-sm',
+      style: { color: 'var(--ui-text-secondary, var(--muted-foreground, GrayText))' },
+      children: 'Loading 3D viewer…'
+    })
+  }
+
+  if (bundleQuery.error || !dataUrl) {
+    return jsx(BackendUnavailable, { onRetry: () => bundleQuery.refetch() })
+  }
+
+  const notice = updateNotice
+    ? jsxs('div', {
+        key: 'update-notice',
+        className: 'flex items-center gap-1.5 px-2 py-1 text-xs',
+        style: {
+          borderBottom: '1px solid var(--ui-stroke-secondary, var(--border, GrayText))',
+          color: 'var(--ui-text-primary, var(--foreground, CanvasText))',
+          background:
+            'color-mix(in srgb, var(--ui-accent, var(--accent, Highlight)) 12%, transparent)'
+        },
+        children: [
+          jsx('span', { style: { marginRight: 'auto' }, children: 'Updated on disk —' }),
+          jsx('button', {
+            type: 'button',
+            onClick: handleReloadFromDisk,
+            style: buttonStyle,
+            children: 'Reload'
+          }),
+          jsx('button', {
+            type: 'button',
+            onClick: handleDismissUpdate,
+            style: buttonStyle,
+            children: 'Dismiss'
+          })
+        ]
+      })
+    : null
+
+  return jsxs('div', {
+    className: 'flex h-full min-h-0 flex-col',
+    style: { minHeight: 0 },
+    children: [
+      notice,
+      jsx('div', {
+        key: 'frame',
+        className: 'min-h-0 flex-1',
+        style: { minHeight: 0 },
+        children: jsx(SandboxedFrame, {
+          ref: frameRef,
+          src: dataUrl,
+          title: compact ? '3D model preview' : '3D model',
+          className: 'size-full border-0'
+        })
+      })
+    ]
+  })
+}
+
+function ViewerPane({ ctx }) {
+  const [selectedDesign, setSelectedDesign] = useState(null)
+  const [copying, setCopying] = useState(false)
+  const [reloadSignal, setReloadSignal] = useState(0)
+  const [viewerStatus, setViewerStatus] = useState({ status: 'idle', message: '' })
+  const [dirtyInfo, setDirtyInfo] = useState({ dirty: false, changed: [], sourceDirty: false })
+  const paneSelectedDesign = usePaneSelectedDesign()
+
+  const bundleQuery = useViewerBundle(ctx)
+
+  const designsQuery = useQuery({
+    queryKey: [PLUGIN_ID, 'designs'],
+    queryFn: () => ctx.rest('/designs', { timeoutMs: 30000 }),
+    staleTime: 5000,
+    retry: false
+  })
+
+  const designs = Array.isArray(designsQuery.data?.designs) ? designsQuery.data.designs : []
+  const selectedInfo = designs.find(item => item.name === selectedDesign) || null
+
+  const refreshDesigns = useCallback(() => designsQuery.refetch(), [designsQuery.refetch])
+
+  const handleViewerStatus = useCallback((status, message) => {
+    setViewerStatus({ status: status || 'idle', message: message || '' })
+  }, [])
+
+  const handleViewerDirty = useCallback(info => {
+    setDirtyInfo({
+      dirty: Boolean(info && info.dirty),
+      changed: info && Array.isArray(info.changed) ? info.changed : [],
+      sourceDirty: Boolean(info && info.sourceDirty)
+    })
+  }, [])
+
   const copyExample = useCallback(
-    async (name) => {
+    async name => {
       const result = await ctx.rest(`/examples/${encodeName(name)}/copy`, {
         method: 'POST',
         timeoutMs: 30000
@@ -352,132 +760,24 @@ function ViewerPane({ ctx }) {
     [ctx, designsQuery.refetch]
   )
 
-  copyExampleRef.current = copyExample
-  selectedRef.current = selectedDesign
+  useEffect(() => {
+    if (typeof paneSelectedDesign !== 'string' || !paneSelectedDesign) return
+    setSelectedDesign(paneSelectedDesign)
+    setPaneSelectedDesign(null)
+  }, [paneSelectedDesign])
 
   useEffect(() => {
     if (selectedDesign) return
-    if (designs.length > 0) {
+    if (designs.length > 0 && !paneSelectedDesign) {
       setSelectedDesign(designs[0].name)
     }
-  }, [designs, selectedDesign])
-
-  useEffect(() => {
-    onMessageRef.current = (event) => {
-      const frameWindow = frameRef.current?.contentWindow
-      if (!frameWindow || event.source !== frameWindow) return
-      const data = event.data
-      if (!data || typeof data !== 'object') return
-      if (data.source !== 'bambu-viewer') return
-
-      if (data.type === 'ready') {
-        readyRef.current = true
-        postTheme()
-        if (selectedRef.current) postDesign(selectedRef.current)
-        return
-      }
-      if (data.type === 'status') {
-        setViewerStatus({
-          status: typeof data.status === 'string' ? data.status : 'idle',
-          message: typeof data.message === 'string' ? data.message : ''
-        })
-        return
-      }
-      if (data.type === 'dirty') {
-        setDirtyInfo({
-          dirty: Boolean(data.dirty),
-          changed: Array.isArray(data.changed) ? data.changed : [],
-          sourceDirty: Boolean(data.sourceDirty)
-        })
-        return
-      }
-      if (data.type === 'ask') {
-        const block = formatAskHermesBlock(data)
-        ;(async () => {
-          try {
-            const ok = await host.composer.insertText(null, block, { mode: 'block' })
-            if (ok) {
-              host.composer.focus(null)
-              host.notify({
-                kind: 'success',
-                title: 'Added to chat composer',
-                message: 'Tweak request inserted — review and send it when ready.'
-              })
-            } else {
-              host.notify({
-                kind: 'warning',
-                title: 'No active chat composer',
-                message: 'Focus a chat composer and click Ask Hermes again.'
-              })
-            }
-          } catch (err) {
-            host.notify({
-              kind: 'error',
-              title: 'Unable to add to composer',
-              message:
-                err && typeof err.message === 'string' ? err.message : 'Composer request failed.'
-            })
-          }
-        })()
-        return
-      }
-      if (data.type === 'request') {
-        const id = data.id
-        const action = data.action
-        const payload = data.payload && typeof data.payload === 'object' ? data.payload : {}
-        ;(async () => {
-          try {
-            let result
-            if (action === 'copy-example') {
-              const name =
-                typeof payload.name === 'string'
-                  ? payload.name
-                  : typeof payload.design === 'string'
-                    ? payload.design
-                    : ''
-              result = await copyExampleRef.current(name)
-            } else {
-              const call = buildRestCall(action, payload)
-              result = await ctx.rest(call.path, call.opts)
-            }
-            postToFrame({ source: 'bambu-host', type: 'response', id, ok: true, data: result })
-          } catch (err) {
-            postToFrame({
-              source: 'bambu-host',
-              type: 'response',
-              id,
-              ok: false,
-              error: normalizeRestError(err)
-            })
-          }
-        })()
-      }
-    }
-  }, [ctx, postDesign, postTheme, postToFrame])
-
-  useEffect(() => {
-    return ctx.addEventListener(window, 'message', event => {
-      if (onMessageRef.current) onMessageRef.current(event)
-    })
-  }, [ctx])
+  }, [designs, selectedDesign, paneSelectedDesign])
 
   useEffect(() => {
     if (bundleQuery.error || designsQuery.error) {
       setViewerStatus({ status: 'error', message: 'Backend unavailable' })
     }
   }, [bundleQuery.error, designsQuery.error])
-
-  useEffect(() => {
-    if (readyRef.current) postTheme()
-  }, [themeName, resolvedMode, postTheme])
-
-  useEffect(() => {
-    readyRef.current = false
-  }, [dataUrl])
-
-  useEffect(() => {
-    if (readyRef.current && selectedDesign) postDesign(selectedDesign)
-  }, [selectedDesign, postDesign])
 
   const handleRetry = useCallback(() => {
     bundleQuery.refetch()
@@ -491,20 +791,20 @@ function ViewerPane({ ctx }) {
       await copyExample(selectedDesign)
       // setSelectedDesign(name) is a no-op when the bundled example is already
       // selected, so explicitly reload the frame to pick up write permissions.
-      postToFrame({ source: 'bambu-host', type: 'reload', design: selectedDesign })
+      setReloadSignal(value => value + 1)
     } catch (err) {
       const normalized = normalizeRestError(err)
       host.notify({ kind: 'error', title: 'Copy failed', message: normalized.message })
     } finally {
       setCopying(false)
     }
-  }, [copyExample, copying, postToFrame, selectedDesign])
+  }, [copyExample, copying, selectedDesign])
 
   const handleReload = useCallback(() => {
     if (!selectedDesign) return
     designsQuery.refetch()
-    postToFrame({ source: 'bambu-host', type: 'reload', design: selectedDesign })
-  }, [designsQuery.refetch, postToFrame, selectedDesign])
+    setReloadSignal(value => value + 1)
+  }, [designsQuery.refetch, selectedDesign])
 
   if (bundleQuery.isLoading) {
     return jsx('div', {
@@ -514,7 +814,7 @@ function ViewerPane({ ctx }) {
     })
   }
 
-  if (bundleQuery.error || designsQuery.error || !dataUrl) {
+  if (bundleQuery.error || designsQuery.error || !bundleQuery.data?.html) {
     return jsx(BackendUnavailable, { onRetry: handleRetry })
   }
 
@@ -635,11 +935,69 @@ function ViewerPane({ ctx }) {
       jsx('div', {
         className: 'min-h-0 flex-1',
         style: { minHeight: 0 },
-        children: jsx(SandboxedFrame, {
-          ref: frameRef,
-          src: dataUrl,
-          title: '3D model',
-          className: 'size-full border-0'
+        children: jsx(ViewerBridge, {
+          ctx,
+          design: selectedDesign,
+          compact: false,
+          sessionId: null,
+          reloadSignal,
+          onStatus: handleViewerStatus,
+          onDirty: handleViewerDirty,
+          onRefreshDesigns: refreshDesigns
+        })
+      })
+    ]
+  })
+}
+
+function Model3dDirectiveCard({ ctx, attrs, sessionId }) {
+  const design = attrs && typeof attrs.design === 'string' ? attrs.design : ''
+  if (!design || design.includes('..') || !DESIGN_ATTR_RE.test(design)) return null
+  const targetSessionId = sessionId !== undefined ? sessionId : null
+
+  const openInPane = () => {
+    setPaneSelectedDesign(design)
+    if (sdk.host && typeof sdk.host.revealPane === 'function') {
+      try {
+        sdk.host.revealPane(`${PLUGIN_ID}:viewer`)
+      } catch (_err) {
+        // Older desktops may not reveal panes programmatically.
+      }
+    }
+  }
+
+  return jsxs('div', {
+    className: 'flex flex-col overflow-hidden rounded-lg border',
+    style: {
+      height: '340px',
+      borderColor: 'var(--ui-stroke-secondary, var(--border, GrayText))',
+      background: 'var(--background, Canvas)',
+      color: 'var(--ui-text-primary, var(--foreground, CanvasText))'
+    },
+    children: [
+      jsxs('div', {
+        className: 'flex items-center gap-2 px-2 py-1.5 text-xs',
+        style: {
+          borderBottom: '1px solid var(--ui-stroke-secondary, var(--border, GrayText))'
+        },
+        children: [
+          jsx('span', { style: { fontWeight: 600, marginRight: 'auto' }, children: design }),
+          jsx('button', {
+            type: 'button',
+            onClick: openInPane,
+            style: buttonStyle,
+            children: 'Open in 3D pane'
+          })
+        ]
+      }),
+      jsx('div', {
+        className: 'min-h-0 flex-1',
+        style: { minHeight: 0 },
+        children: jsx(ViewerBridge, {
+          ctx,
+          design,
+          compact: true,
+          sessionId: targetSessionId
         })
       })
     ]
@@ -649,7 +1007,8 @@ function ViewerPane({ ctx }) {
 export default {
   id: PLUGIN_ID,
   name: 'Bambu Lab 3D Viewer',
-  description: 'Interactive OpenSCAD 3D model viewer and parameter controls inside Hermes Desktop.',
+  description:
+    'Interactive OpenSCAD 3D model viewer and parameter controls inside Hermes Desktop.',
   register(ctx) {
     ctx.register({
       id: 'viewer',
@@ -658,5 +1017,15 @@ export default {
       data: { placement: 'right', width: '440px' },
       render: () => jsx(ViewerPane, { ctx })
     })
+    if (typeof sdk.TRANSCRIPT_DIRECTIVE_AREA === 'string') {
+      ctx.register({
+        id: 'model3d-directive',
+        area: sdk.TRANSCRIPT_DIRECTIVE_AREA,
+        data: {
+          name: 'model3d',
+          render: props => jsx(Model3dDirectiveCard, { ctx, ...props })
+        }
+      })
+    }
   }
 }

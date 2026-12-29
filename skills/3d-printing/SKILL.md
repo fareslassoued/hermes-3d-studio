@@ -30,6 +30,40 @@ optionally `BAMBU_STUDIO_PATH`, `OPENSCAD_PATH`, `OPENSCAD_MCP_WORKSPACE`,
 `OPENSCAD_MCP_PRINTERS`. **Walk the user through `references/setup.md` if anything
 is missing — including the printer-side LAN-only mode switch — before guessing.**
 
+## Hermes Desktop 3D pane & inline cards
+
+When the user runs Hermes Desktop, the packaged **3D** pane (right sidebar) shows the
+workspace design live:
+
+- **Auto-refresh**: polls the design metadata (~2 s) and reloads the model, keeping the
+  camera, when the `openscad` MCP writes a new `.scad`/STL to `OPENSCAD_MCP_WORKSPACE`.
+  If the user has unsaved parameter/source edits, an "Updated on disk — Reload /
+  Dismiss" banner appears instead of discarding them.
+- **Live parameter tweaks**: edit top-level `.scad` variables and Apply for a
+  non-destructive preview render, or Save to `.scad` to rewrite the defaults and export
+  a fresh STL. The **Source** tab edits the `.scad` directly (`Save & Render`); on a
+  syntax error the source is saved but the last valid STL stays served (HTTP 422).
+- **Pin notes**: toggle **Pin** (or Shift+Click) on the mesh to place a note at exact
+  model-space `[x, y, z]` coordinates stored in `<design>/notes.json`; notes survive
+  re-renders. Read-only bundled examples keep notes only in the current session until
+  copied to the workspace.
+- **Ask Hermes**: sends the design, changed parameters, and selected (or all) pin notes
+  as a `[3D model tweak request]` block into the chat composer — it never sends the
+  message automatically.
+
+After creating or updating a design (`create_design` / `update_design` /
+`export_design`), you can add a standalone paragraph to the reply:
+
+```text
+::model3d{design="<design-name>"}
+```
+
+Hermes Desktop renders it as a compact interactive 3D card inline in the transcript
+(parameters panel collapsed, expandable) with **Open in 3D pane** and Ask Hermes
+targeting that chat's composer. Use the exact workspace design folder name (no path
+separators or `..`). Non-Desktop clients see a plain paragraph, so keep the normal
+text summary alongside it.
+
 ## The loop
 
 1. **Status first.** `mcp__bambu__get_printer_status` → state (IDLE/RUNNING), temps,
