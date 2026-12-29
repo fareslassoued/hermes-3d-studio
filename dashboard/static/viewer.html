@@ -26,12 +26,112 @@
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
     font-size: 12px;
   }
+  button, select, input, textarea {
+    font: inherit;
+    color: var(--viewer-text-primary);
+    background: transparent;
+  }
+  button {
+    border: 1px solid var(--viewer-stroke);
+    border-radius: 6px;
+    padding: 3px 8px;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--viewer-accent) 14%, transparent);
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  button.active {
+    background: color-mix(in srgb, var(--viewer-accent) 20%, transparent);
+    border-color: var(--viewer-accent);
+  }
+  #app {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  #toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--viewer-stroke);
+    background: color-mix(in srgb, var(--viewer-card) 78%, transparent);
+    flex: 0 0 auto;
+  }
+  #tabs, #view-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  #design-label {
+    color: var(--viewer-text-secondary);
+    margin-left: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #main {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+  }
+  #model-pane {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
   #viewport {
     position: absolute;
     inset: 0;
     background: transparent;
   }
   #viewport canvas { display: block; width: 100%; height: 100%; }
+  #source-pane {
+    position: absolute;
+    inset: 0;
+    display: none;
+    padding: 8px;
+    background: color-mix(in srgb, var(--viewer-card) 88%, transparent);
+  }
+  #source-pane.visible { display: flex; flex-direction: column; gap: 6px; }
+  #source-editor {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+    resize: none;
+    border: 1px solid var(--viewer-stroke);
+    border-radius: 6px;
+    padding: 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    line-height: 1.45;
+    background: transparent;
+    white-space: pre;
+    tab-size: 2;
+  }
+  #banner {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    z-index: 5;
+    display: none;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--viewer-destructive);
+    background: color-mix(in srgb, var(--viewer-card) 90%, transparent);
+    color: var(--viewer-destructive);
+    white-space: pre-wrap;
+  }
+  #banner.visible { display: block; }
   #hud {
     position: absolute;
     left: 10px;
@@ -44,7 +144,37 @@
     pointer-events: none;
     font-size: 11px;
     letter-spacing: 0.01em;
+    max-width: calc(100% - 20px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
+  #loading {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 4;
+    display: none;
+    padding: 3px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--viewer-stroke);
+    background: color-mix(in srgb, var(--viewer-card) 88%, transparent);
+    color: var(--viewer-text-secondary);
+  }
+  #loading.visible { display: block; }
+  #empty-hint {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    color: var(--viewer-text-secondary);
+    pointer-events: none;
+    text-align: center;
+    padding: 16px;
+  }
+  #empty-hint.visible { display: flex; }
+  textarea[readonly] { opacity: 0.82; }
 </style>
 <script type="importmap">
 {
@@ -57,16 +187,52 @@
 </script>
 </head>
 <body>
-<div id="viewport" aria-label="3D model viewport"></div>
-<div id="hud">Demo cube</div>
+<div id="app">
+  <div id="toolbar">
+    <div id="tabs" role="tablist">
+      <button type="button" id="tab-model" class="active" role="tab">Model</button>
+      <button type="button" id="tab-source" role="tab">Source</button>
+    </div>
+    <div id="view-actions">
+      <button type="button" id="btn-fit" title="Fit model in view">Fit</button>
+      <button type="button" id="btn-material" title="Toggle material">Material: Standard</button>
+      <button type="button" id="btn-edges" class="active" title="Toggle CAD edges">Edges</button>
+    </div>
+    <div id="design-label">No design selected</div>
+  </div>
+  <div id="main">
+    <div id="model-pane">
+      <div id="viewport" aria-label="3D model viewport"></div>
+      <div id="banner" role="alert"></div>
+      <div id="loading">Loading…</div>
+      <div id="empty-hint">Waiting for a design…</div>
+      <div id="hud">Demo cube</div>
+      <div id="source-pane">
+        <textarea id="source-editor" readonly spellcheck="false" aria-label="OpenSCAD source"></textarea>
+      </div>
+    </div>
+  </div>
+</div>
 <script type="module">
 import * as THREE from 'three';
+import { STLLoader } from 'stl-loader';
 import { OrbitControls } from 'orbit-controls';
 
 const EMBEDDED = window.parent !== window;
 const root = document.documentElement;
 const viewport = document.getElementById('viewport');
 const hud = document.getElementById('hud');
+const banner = document.getElementById('banner');
+const loadingEl = document.getElementById('loading');
+const emptyHint = document.getElementById('empty-hint');
+const designLabel = document.getElementById('design-label');
+const sourcePane = document.getElementById('source-pane');
+const sourceEditor = document.getElementById('source-editor');
+const tabModel = document.getElementById('tab-model');
+const tabSource = document.getElementById('tab-source');
+const btnFit = document.getElementById('btn-fit');
+const btnMaterial = document.getElementById('btn-material');
+const btnEdges = document.getElementById('btn-edges');
 
 const VAR_COLOR_MAP = {
   textPrimary: ['--ui-text-primary', '--foreground'],
@@ -114,8 +280,148 @@ function applyThemeVars(vars) {
   }
 }
 
+function setStatusText(text) {
+  loadingEl.textContent = text;
+}
+
+function showLoading(text) {
+  if (text) setStatusText(text);
+  loadingEl.classList.add('visible');
+}
+
+function hideLoading() {
+  loadingEl.classList.remove('visible');
+}
+
+function showBanner(message) {
+  if (!message) {
+    banner.classList.remove('visible');
+    banner.textContent = '';
+    return;
+  }
+  banner.textContent = message;
+  banner.classList.add('visible');
+}
+
+function hideBanner() {
+  showBanner('');
+}
+
+function emitStatus(status, extra = {}) {
+  if (!EMBEDDED) return;
+  window.parent.postMessage(
+    { source: 'bambu-viewer', type: 'status', status, ...extra },
+    '*'
+  );
+}
+
+// ── RPC to the desktop half (or direct HTTP in standalone mode) ────────────
+
+let rpcSeq = 0;
+const pending = new Map();
+
+function makeError(data, fallbackMessage) {
+  const err = new Error(
+    (data && (data.message || data.error)) || fallbackMessage || 'Request failed'
+  );
+  if (data && typeof data === 'object') {
+    err.status = data.status;
+    err.code = data.error || data.code;
+    err.body = data.body && typeof data.body === 'object' ? data.body : data;
+    if (data.body && typeof data.body === 'object') {
+      if (err.message === data.error || !err.message) err.message = data.body.message || err.message;
+      err.code = data.body.error || err.code;
+    }
+  }
+  return err;
+}
+
+function encodeQuery(params) {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params || {})) {
+    if (value === undefined || value === null || value === false) continue;
+    search.set(key, value === true ? '1' : String(value));
+  }
+  const qs = search.toString();
+  return qs ? `?${qs}` : '';
+}
+
+async function standaloneRequest(action, payload = {}) {
+  const name = encodeURIComponent(payload.name || payload.design || '');
+  let url = '';
+  let options = { method: 'GET' };
+
+  if (action === 'designs') {
+    url = `./designs${encodeQuery({ include_examples: payload.includeExamples })}`;
+  } else if (action === 'model') {
+    url = `./model/${name}${encodeQuery({ format: 'json', auto_render: payload.autoRender })}`;
+  } else if (action === 'design-source') {
+    url = `./design/${name}`;
+  } else if (action === 'copy-example') {
+    url = `./examples/${name}/copy`;
+    options = { method: 'POST' };
+  } else if (action === 'apply' || action === 'render') {
+    url = './render';
+    options = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ design: payload.design, params: payload.params || {} })
+    };
+  } else if (action === 'save') {
+    url = './save';
+    options = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ design: payload.design, params: payload.params || {} })
+    };
+  } else if (action === 'save-source') {
+    url = `./design/${name}/source`;
+    options = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scad: payload.scad })
+    };
+  } else {
+    throw makeError({ error: 'unknown_action', message: `Unknown action: ${action}` });
+  }
+
+  const response = await fetch(url, options);
+  let data = null;
+  try {
+    data = await response.json();
+  } catch (_err) {
+    data = null;
+  }
+  if (!response.ok) {
+    const errData = data || { error: 'request_failed', message: `HTTP ${response.status}` };
+    throw makeError({ ...errData, status: response.status }, 'Request failed');
+  }
+  if (!data || typeof data !== 'object') {
+    throw makeError({ error: 'invalid_response', message: 'The backend returned an invalid response.' });
+  }
+  return data;
+}
+
+function api(action, payload = {}) {
+  if (!EMBEDDED) return standaloneRequest(action, payload);
+  return new Promise((resolve, reject) => {
+    const id = `r${++rpcSeq}`;
+    const timer = window.setTimeout(() => {
+      pending.delete(id);
+      reject(makeError({ error: 'timeout', message: 'The backend request timed out.' }));
+    }, 80000);
+    pending.set(id, { resolve, reject, timer });
+    window.parent.postMessage(
+      { source: 'bambu-viewer', type: 'request', id, action, payload },
+      '*'
+    );
+  });
+}
+
+// ── Three.js scene ──────────────────────────────────────────────────────────
+
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 10000);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 100000);
 camera.up.set(0, 0, 1);
 camera.position.set(28, -34, 24);
 
@@ -136,7 +442,6 @@ scene.add(directional);
 
 const demoGroup = new THREE.Group();
 scene.add(demoGroup);
-
 const cubeGeometry = new THREE.BoxGeometry(14, 14, 14);
 const cubeMaterial = new THREE.MeshStandardMaterial({
   color: new THREE.Color('gray'),
@@ -145,14 +450,39 @@ const cubeMaterial = new THREE.MeshStandardMaterial({
 });
 const cubeMesh = new THREE.Mesh(cubeGeometry, cubeMaterial);
 demoGroup.add(cubeMesh);
-
 const cubeEdges = new THREE.LineSegments(
   new THREE.EdgesGeometry(cubeGeometry, 30),
   new THREE.LineBasicMaterial({ color: new THREE.Color('gray') })
 );
 demoGroup.add(cubeEdges);
 
+const modelGroup = new THREE.Group();
+modelGroup.visible = false;
+scene.add(modelGroup);
+
+const standardMaterial = new THREE.MeshStandardMaterial({
+  color: new THREE.Color('gray'),
+  metalness: 0.12,
+  roughness: 0.55,
+  side: THREE.DoubleSide
+});
+const normalMaterial = new THREE.MeshNormalMaterial({
+  side: THREE.DoubleSide,
+  flatShading: false
+});
+const edgeMaterial = new THREE.LineBasicMaterial({ color: new THREE.Color('gray') });
+
+let useNormalMaterial = false;
+let edgesVisible = true;
+let modelMesh = null;
+let modelEdges = null;
+let modelGeometry = null;
+let edgesGeometry = null;
 let grid = null;
+
+function activeMaterial() {
+  return useNormalMaterial ? normalMaterial : standardMaterial;
+}
 
 function rebuildGrid() {
   if (grid) {
@@ -165,13 +495,13 @@ function rebuildGrid() {
   const stroke = new THREE.Color(themeColor('stroke', 'gray'));
   grid = new THREE.GridHelper(240, 24, accent, stroke);
   grid.rotation.x = Math.PI / 2;
-  grid.position.z = -7;
+  grid.position.z = -0.01;
   if (grid.material) {
     if (Array.isArray(grid.material)) {
-      grid.material.forEach(m => { m.transparent = true; m.opacity = 0.55; });
+      grid.material.forEach(m => { m.transparent = true; m.opacity = 0.5; });
     } else {
       grid.material.transparent = true;
-      grid.material.opacity = 0.55;
+      grid.material.opacity = 0.5;
     }
   }
   scene.add(grid);
@@ -184,6 +514,8 @@ function refreshThemeColors() {
   const stroke = themeColor('stroke', 'gray');
   cubeMaterial.color.set(accent);
   cubeEdges.material.color.set(stroke);
+  standardMaterial.color.set(accent);
+  edgeMaterial.color.set(stroke);
   hemisphere.color.set(textPrimary);
   hemisphere.groundColor.set(textSecondary);
   directional.color.set(textPrimary);
@@ -198,39 +530,322 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 
+function fitObject(object) {
+  const box = new THREE.Box3().setFromObject(object);
+  if (box.isEmpty()) return;
+  const center = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3());
+  const maxDim = Math.max(size.x, size.y, size.z, 1);
+  const distance = maxDim * 2.4;
+  const direction = new THREE.Vector3(1, -1.15, 0.85).normalize();
+  camera.position.copy(center).addScaledVector(direction, distance);
+  camera.near = Math.max(distance / 1000, 0.01);
+  camera.far = Math.max(distance * 100, 1000);
+  camera.updateProjectionMatrix();
+  controls.target.copy(center);
+  controls.update();
+}
+
+function fitView() {
+  if (modelGroup.visible) {
+    fitObject(modelGroup);
+  } else {
+    fitObject(demoGroup);
+  }
+}
+
+function setMaterialMode(normalMode) {
+  useNormalMaterial = normalMode;
+  if (modelMesh) modelMesh.material = activeMaterial();
+  btnMaterial.textContent = normalMode ? 'Material: Normal' : 'Material: Standard';
+  btnMaterial.classList.toggle('active', normalMode);
+}
+
+function setEdgesVisible(visible) {
+  edgesVisible = visible;
+  if (modelEdges) modelEdges.visible = visible;
+  btnEdges.classList.toggle('active', visible);
+}
+
+function disposeModelGeometry() {
+  if (modelMesh) {
+    modelGroup.remove(modelMesh);
+    modelMesh = null;
+  }
+  if (modelEdges) {
+    modelGroup.remove(modelEdges);
+    modelEdges = null;
+  }
+  if (edgesGeometry) {
+    edgesGeometry.dispose();
+    edgesGeometry = null;
+  }
+  if (modelGeometry) {
+    modelGeometry.dispose();
+    modelGeometry = null;
+  }
+}
+
+function base64ToArrayBuffer(base64) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+const stlLoader = new STLLoader();
+
+function loadModelGeometryFromBase64(base64, { autoFrame }) {
+  const buffer = base64ToArrayBuffer(base64);
+  const geometry = stlLoader.parse(buffer);
+  geometry.computeVertexNormals();
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  disposeModelGeometry();
+  modelGeometry = geometry;
+  edgesGeometry = new THREE.EdgesGeometry(geometry, 30);
+  modelMesh = new THREE.Mesh(geometry, activeMaterial());
+  modelGroup.add(modelMesh);
+  modelEdges = new THREE.LineSegments(edgesGeometry, edgeMaterial);
+  modelEdges.visible = edgesVisible;
+  modelGroup.add(modelEdges);
+  modelGroup.visible = true;
+  demoGroup.visible = false;
+  if (autoFrame) fitView();
+}
+
+// ── Viewer state ────────────────────────────────────────────────────────────
+
+const state = {
+  design: null,
+  readonly: false,
+  scadSaved: '',
+  params: [],
+  values: {},
+  savedValues: {},
+  metrics: null
+};
+
+function fmtNumber(value, digits = 2) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  const fixed = value.toFixed(digits);
+  return fixed.replace(/\.?0+$/, '') || '0';
+}
+
+function updateMetrics(metrics) {
+  state.metrics = metrics || null;
+  if (!metrics || !metrics.bbox) {
+    hud.textContent = modelGroup.visible ? 'Model loaded' : 'Demo cube';
+    return;
+  }
+  const size = metrics.bbox.size || [0, 0, 0];
+  const dims = size.map(v => fmtNumber(v)).join(' × ');
+  const tris = typeof metrics.triangles === 'number' ? metrics.triangles : 0;
+  const volume = fmtNumber(metrics.volume || 0, 1);
+  const watertight = metrics.watertight ? 'watertight' : 'open';
+  hud.textContent = `${dims} mm · ${tris} tris · ${volume} mm³ · ${watertight}`;
+}
+
+function setTab(tab) {
+  const sourceVisible = tab === 'source';
+  sourcePane.classList.toggle('visible', sourceVisible);
+  tabModel.classList.toggle('active', !sourceVisible);
+  tabSource.classList.toggle('active', sourceVisible);
+  if (!sourceVisible) {
+    resize();
+  }
+}
+
+function setDesignLabel() {
+  if (!state.design) {
+    designLabel.textContent = 'No design selected';
+    return;
+  }
+  designLabel.textContent = state.readonly ? `${state.design} · read-only` : state.design;
+}
+
+function applyDesignSource(info) {
+  state.design = info.name || state.design;
+  state.readonly = Boolean(info.readonly);
+  state.scadSaved = typeof info.scad === 'string' ? info.scad : '';
+  sourceEditor.value = state.scadSaved;
+  sourceEditor.readOnly = true;
+  setDesignLabel();
+}
+
+async function loadDesign(name, { autoFrame = true } = {}) {
+  if (!name) {
+    emptyHint.textContent = 'No designs available.';
+    emptyHint.classList.add('visible');
+    return;
+  }
+  const switching = state.design !== name;
+  state.design = name;
+  setDesignLabel();
+  showLoading('Loading…');
+  showBanner('');
+  emitStatus('loading', { design: name });
+  emptyHint.classList.remove('visible');
+
+  const results = await Promise.allSettled([
+    api('design-source', { name }),
+    api('model', { name })
+  ]);
+  const sourceResult = results[0];
+  const modelResult = results[1];
+
+  if (state.design !== name) return;
+
+  if (sourceResult.status === 'fulfilled') {
+    applyDesignSource(sourceResult.value);
+  } else {
+    state.readonly = false;
+    state.scadSaved = '';
+    sourceEditor.value = '';
+    setDesignLabel();
+  }
+
+  if (modelResult.status === 'fulfilled') {
+    const data = modelResult.value;
+    state.readonly = Boolean(data.readonly);
+    setDesignLabel();
+    try {
+      loadModelGeometryFromBase64(data.stl_base64, {
+        autoFrame: autoFrame || switching
+      });
+      updateMetrics(data.metrics || data);
+      hideBanner();
+      emitStatus('ready', {
+        design: name,
+        readonly: state.readonly,
+        metrics: data.metrics || null
+      });
+    } catch (err) {
+      showBanner(`Unable to parse STL: ${err && err.message ? err.message : 'unknown error'}`);
+      emitStatus('error', { design: name, message: 'Unable to parse STL' });
+    }
+  } else {
+    const err = modelResult.reason || {};
+    const message = err.message || 'No model is available for this design.';
+    showBanner(message);
+    updateMetrics(null);
+    emitStatus('error', { design: name, message });
+  }
+
+  if (sourceResult.status === 'rejected' && modelResult.status !== 'fulfilled') {
+    const srcErr = sourceResult.reason || {};
+    if (srcErr.message && !modelResult.reason?.message) {
+      showBanner(srcErr.message);
+    }
+  }
+  hideLoading();
+}
+
+function handleResponse(data) {
+  const entry = pending.get(data.id);
+  if (!entry) return;
+  pending.delete(data.id);
+  window.clearTimeout(entry.timer);
+  if (data.ok) {
+    entry.resolve(data.data);
+  } else {
+    const errPayload = data.error && typeof data.error === 'object' ? data.error : data;
+    entry.reject(makeError(errPayload));
+  }
+}
+
+function handleHostMessage(data) {
+  if (data.type === 'response') {
+    handleResponse(data);
+    return;
+  }
+  if (data.type === 'theme') {
+    applyThemeVars(data.vars);
+    if (typeof data.mode === 'string' && data.mode) {
+      root.dataset.mode = data.mode;
+    }
+    refreshThemeColors();
+    return;
+  }
+  if (data.type === 'design') {
+    if (data.design) {
+      loadDesign(data.design, { autoFrame: true });
+    } else {
+      state.design = null;
+      setDesignLabel();
+      emptyHint.textContent = 'No designs available.';
+      emptyHint.classList.add('visible');
+    }
+    return;
+  }
+  if (data.type === 'reload') {
+    if (data.design || state.design) {
+      loadDesign(data.design || state.design, { autoFrame: false });
+    }
+  }
+}
+
+window.addEventListener('message', (event) => {
+  const data = event.data;
+  if (!data || typeof data !== 'object') return;
+  if (data.source !== 'bambu-host') return;
+  handleHostMessage(data);
+});
+
 const resizeObserver = new ResizeObserver(() => resize());
 resizeObserver.observe(viewport);
 
 const clock = new THREE.Clock();
 function animate() {
   const delta = Math.min(clock.getDelta(), 0.05);
-  demoGroup.rotation.z += delta * 0.55;
-  demoGroup.rotation.y += delta * 0.25;
+  if (demoGroup.visible) {
+    demoGroup.rotation.z += delta * 0.55;
+    demoGroup.rotation.y += delta * 0.25;
+  }
   controls.update();
   renderer.render(scene, camera);
   requestAnimationFrame(animate);
 }
 
-window.addEventListener('message', (event) => {
-  const data = event.data;
-  if (!data || typeof data !== 'object') return;
-  if (data.source === 'bambu-host' && data.type === 'theme') {
-    applyThemeVars(data.vars);
-    if (typeof data.mode === 'string' && data.mode) {
-      root.dataset.mode = data.mode;
-    }
-    refreshThemeColors();
-  }
-});
+btnFit.addEventListener('click', () => fitView());
+renderer.domElement.addEventListener('dblclick', () => fitView());
+btnMaterial.addEventListener('click', () => setMaterialMode(!useNormalMaterial));
+btnEdges.addEventListener('click', () => setEdgesVisible(!edgesVisible));
+tabModel.addEventListener('click', () => setTab('model'));
+tabSource.addEventListener('click', () => setTab('source'));
 
 refreshThemeColors();
 resize();
 animate();
 
-if (EMBEDDED) {
-  window.parent.postMessage({ source: 'bambu-viewer', type: 'ready' }, '*');
+async function boot() {
+  if (EMBEDDED) {
+    window.parent.postMessage({ source: 'bambu-viewer', type: 'ready' }, '*');
+    return;
+  }
+  const params = new URLSearchParams(window.location.search);
+  let design = params.get('design');
+  if (!design) {
+    try {
+      const result = await api('designs', {});
+      const first = (result.designs || [])[0];
+      design = first ? first.name : null;
+    } catch (err) {
+      showBanner(err && err.message ? err.message : 'Unable to list designs.');
+      return;
+    }
+  }
+  if (design) {
+    await loadDesign(design, { autoFrame: true });
+  } else {
+    emptyHint.textContent = 'No designs available.';
+    emptyHint.classList.add('visible');
+  }
 }
-hud.textContent = 'Demo cube';
+
+boot();
 </script>
 </body>
 </html>

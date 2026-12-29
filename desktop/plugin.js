@@ -44,6 +44,92 @@ function htmlToDataUrl(html) {
   return 'data:text/html;base64,' + bytesToBase64(bytes)
 }
 
+function encodeName(value) {
+  return encodeURIComponent(typeof value === 'string' ? value : '')
+}
+
+function buildRestCall(action, payload) {
+  const data = payload && typeof payload === 'object' ? payload : {}
+  const name = typeof data.name === 'string' ? data.name : typeof data.design === 'string' ? data.design : ''
+  if (action === 'designs') {
+    return {
+      path: `/designs${data.includeExamples ? '?include_examples=1' : ''}`,
+      opts: { timeoutMs: 30000 }
+    }
+  }
+  if (action === 'model') {
+    const query = data.autoRender ? '?format=json&auto_render=1' : '?format=json'
+    return {
+      path: `/model/${encodeName(name)}${query}`,
+      opts: { timeoutMs: data.autoRender ? 70000 : 30000 }
+    }
+  }
+  if (action === 'design-source') {
+    return {
+      path: `/design/${encodeName(name)}`,
+      opts: { timeoutMs: 70000 }
+    }
+  }
+  if (action === 'apply' || action === 'render') {
+    return {
+      path: '/render',
+      opts: {
+        method: 'POST',
+        body: { design: name, params: data.params && typeof data.params === 'object' ? data.params : {} },
+        timeoutMs: 70000
+      }
+    }
+  }
+  if (action === 'save') {
+    return {
+      path: '/save',
+      opts: {
+        method: 'POST',
+        body: { design: name, params: data.params && typeof data.params === 'object' ? data.params : {} },
+        timeoutMs: 70000
+      }
+    }
+  }
+  if (action === 'save-source') {
+    return {
+      path: `/design/${encodeName(name)}/source`,
+      opts: {
+        method: 'POST',
+        body: { scad: typeof data.scad === 'string' ? data.scad : '' },
+        timeoutMs: 70000
+      }
+    }
+  }
+  if (action === 'copy-example') {
+    return {
+      path: `/examples/${encodeName(name)}/copy`,
+      opts: { method: 'POST', timeoutMs: 30000 }
+    }
+  }
+  throw new Error(`Unsupported action: ${String(action)}`)
+}
+
+function normalizeRestError(err) {
+  const status = err && (err.status ?? err.statusCode)
+  let body = err && err.body
+  if (typeof body === 'string') {
+    try {
+      body = JSON.parse(body)
+    } catch (_err) {
+      body = null
+    }
+  }
+  if (!body || typeof body !== 'object') body = null
+  const code = (body && body.error) || (err && err.code) || 'request_failed'
+  const message = (body && body.message) || (err && err.message) || 'Backend request failed.'
+  return {
+    status: typeof status === 'number' ? status : null,
+    code,
+    message,
+    body: body || undefined
+  }
+}
+
 function BackendUnavailable({ onRetry }) {
   return jsxs('div', {
     className: 'flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm',
@@ -77,18 +163,49 @@ function BackendUnavailable({ onRetry }) {
   })
 }
 
+const buttonStyle = {
+  border: '1px solid var(--ui-stroke-secondary, var(--border, GrayText))',
+  borderRadius: '6px',
+  padding: '2px 8px',
+  color: 'var(--ui-text-primary, var(--foreground, CanvasText))',
+  background: 'transparent',
+  cursor: 'pointer',
+  whiteSpace: 'nowrap'
+}
+
+const badgeStyle = {
+  border: '1px solid var(--ui-stroke-secondary, var(--border, GrayText))',
+  borderRadius: '999px',
+  padding: '1px 6px',
+  color: 'var(--ui-text-secondary, var(--muted-foreground, GrayText))',
+  whiteSpace: 'nowrap'
+}
+
 function ViewerPane({ ctx }) {
   const frameRef = useRef(null)
   const readyRef = useRef(false)
+  const onMessageRef = useRef(null)
+  const copyExampleRef = useRef(null)
+  const selectedRef = useRef(null)
   const theme = useTheme()
   const resolvedMode = theme?.resolvedMode || theme?.mode || 'dark'
   const themeName = theme?.themeName || ''
-  const [error, setError] = useState(null)
+  const [selectedDesign, setSelectedDesign] = useState(null)
+  const [copying, setCopying] = useState(false)
+  const [viewerStatus, setViewerStatus] = useState({ status: 'idle', message: '' })
+  const [dirty, setDirty] = useState(false)
 
   const bundleQuery = useQuery({
     queryKey: [PLUGIN_ID, 'viewer-bundle'],
     queryFn: () => ctx.rest('/viewer-bundle', { timeoutMs: 20000 }),
     staleTime: Infinity,
+    retry: false
+  })
+
+  const designsQuery = useQuery({
+    queryKey: [PLUGIN_ID, 'designs'],
+    queryFn: () => ctx.rest('/designs', { timeoutMs: 30000 }),
+    staleTime: 5000,
     retry: false
   })
 
@@ -98,42 +215,130 @@ function ViewerPane({ ctx }) {
     return htmlToDataUrl(html)
   }, [bundleQuery.data])
 
-  const postTheme = useCallback(() => {
+  const designs = Array.isArray(designsQuery.data?.designs) ? designsQuery.data.designs : []
+  const selectedInfo = designs.find(item => item.name === selectedDesign) || null
+
+  const postToFrame = useCallback((message) => {
     const win = frameRef.current?.contentWindow
     if (!win) return
-    win.postMessage(
-      {
-        source: 'bambu-host',
-        type: 'theme',
-        mode: resolvedMode,
-        vars: readThemeVars()
-      },
-      '*'
-    )
-  }, [resolvedMode])
+    win.postMessage(message, '*')
+  }, [])
+
+  const postTheme = useCallback(() => {
+    postToFrame({
+      source: 'bambu-host',
+      type: 'theme',
+      mode: resolvedMode,
+      vars: readThemeVars()
+    })
+  }, [postToFrame, resolvedMode])
+
+  const postDesign = useCallback(
+    (name) => {
+      if (!name) return
+      postToFrame({ source: 'bambu-host', type: 'design', design: name })
+    },
+    [postToFrame]
+  )
+
+  const copyExample = useCallback(
+    async (name) => {
+      const result = await ctx.rest(`/examples/${encodeName(name)}/copy`, {
+        method: 'POST',
+        timeoutMs: 30000
+      })
+      await designsQuery.refetch()
+      setSelectedDesign(name)
+      host.notify({
+        kind: 'success',
+        title: 'Copied example',
+        message: `Copied '${name}' into your workspace.`
+      })
+      return result
+    },
+    [ctx, designsQuery.refetch]
+  )
+
+  copyExampleRef.current = copyExample
+  selectedRef.current = selectedDesign
 
   useEffect(() => {
-    const handler = (event) => {
+    if (selectedDesign) return
+    if (designs.length > 0) {
+      setSelectedDesign(designs[0].name)
+    }
+  }, [designs, selectedDesign])
+
+  useEffect(() => {
+    onMessageRef.current = (event) => {
       const frameWindow = frameRef.current?.contentWindow
       if (!frameWindow || event.source !== frameWindow) return
       const data = event.data
       if (!data || typeof data !== 'object') return
       if (data.source !== 'bambu-viewer') return
+
       if (data.type === 'ready') {
         readyRef.current = true
         postTheme()
+        if (selectedRef.current) postDesign(selectedRef.current)
+        return
+      }
+      if (data.type === 'status') {
+        setViewerStatus({
+          status: typeof data.status === 'string' ? data.status : 'idle',
+          message: typeof data.message === 'string' ? data.message : ''
+        })
+        return
+      }
+      if (data.type === 'dirty') {
+        setDirty(Boolean(data.dirty))
+        return
+      }
+      if (data.type === 'request') {
+        const id = data.id
+        const action = data.action
+        const payload = data.payload && typeof data.payload === 'object' ? data.payload : {}
+        ;(async () => {
+          try {
+            let result
+            if (action === 'copy-example') {
+              const name =
+                typeof payload.name === 'string'
+                  ? payload.name
+                  : typeof payload.design === 'string'
+                    ? payload.design
+                    : ''
+              result = await copyExampleRef.current(name)
+            } else {
+              const call = buildRestCall(action, payload)
+              result = await ctx.rest(call.path, call.opts)
+            }
+            postToFrame({ source: 'bambu-host', type: 'response', id, ok: true, data: result })
+          } catch (err) {
+            postToFrame({
+              source: 'bambu-host',
+              type: 'response',
+              id,
+              ok: false,
+              error: normalizeRestError(err)
+            })
+          }
+        })()
       }
     }
-    return ctx.addEventListener(window, 'message', handler)
-  }, [ctx, postTheme])
+  }, [ctx, postDesign, postTheme, postToFrame])
 
   useEffect(() => {
-    if (bundleQuery.error) {
-      setError('viewer_bundle_failed')
-    } else {
-      setError(null)
+    return ctx.addEventListener(window, 'message', event => {
+      if (onMessageRef.current) onMessageRef.current(event)
+    })
+  }, [ctx])
+
+  useEffect(() => {
+    if (bundleQuery.error || designsQuery.error) {
+      setViewerStatus({ status: 'error', message: 'Backend unavailable' })
     }
-  }, [bundleQuery.error])
+  }, [bundleQuery.error, designsQuery.error])
 
   useEffect(() => {
     if (readyRef.current) postTheme()
@@ -143,6 +348,34 @@ function ViewerPane({ ctx }) {
     readyRef.current = false
   }, [dataUrl])
 
+  useEffect(() => {
+    if (readyRef.current && selectedDesign) postDesign(selectedDesign)
+  }, [selectedDesign, postDesign])
+
+  const handleRetry = useCallback(() => {
+    bundleQuery.refetch()
+    designsQuery.refetch()
+  }, [bundleQuery.refetch, designsQuery.refetch])
+
+  const handleCopy = useCallback(async () => {
+    if (!selectedDesign || copying) return
+    setCopying(true)
+    try {
+      await copyExample(selectedDesign)
+    } catch (err) {
+      const normalized = normalizeRestError(err)
+      host.notify({ kind: 'error', title: 'Copy failed', message: normalized.message })
+    } finally {
+      setCopying(false)
+    }
+  }, [copyExample, copying, selectedDesign])
+
+  const handleReload = useCallback(() => {
+    if (!selectedDesign) return
+    designsQuery.refetch()
+    postToFrame({ source: 'bambu-host', type: 'reload', design: selectedDesign })
+  }, [designsQuery.refetch, postToFrame, selectedDesign])
+
   if (bundleQuery.isLoading) {
     return jsx('div', {
       className: 'flex h-full items-center justify-center p-4 text-sm',
@@ -151,19 +384,124 @@ function ViewerPane({ ctx }) {
     })
   }
 
-  if (bundleQuery.error || !dataUrl || error) {
-    return jsx(BackendUnavailable, { onRetry: () => bundleQuery.refetch() })
+  if (bundleQuery.error || designsQuery.error || !dataUrl) {
+    return jsx(BackendUnavailable, { onRetry: handleRetry })
   }
 
-  return jsx('div', {
+  const statusLabel =
+    viewerStatus.status === 'loading'
+      ? 'Loading…'
+      : viewerStatus.status === 'error'
+        ? viewerStatus.message || 'Error'
+        : viewerStatus.status === 'ready'
+          ? 'Ready'
+          : 'Idle'
+
+  return jsxs('div', {
     className: 'flex h-full min-h-0 flex-col',
-    style: { background: 'var(--background, Canvas)' },
-    children: jsx(SandboxedFrame, {
-      ref: frameRef,
-      src: dataUrl,
-      title: '3D model',
-      className: 'size-full border-0'
-    })
+    style: { background: 'var(--background, Canvas)', minHeight: 0 },
+    children: [
+      jsxs('div', {
+        className: 'flex flex-wrap items-center gap-1.5 px-2 py-1.5',
+        style: {
+          borderBottom: '1px solid var(--ui-stroke-secondary, var(--border, GrayText))',
+          color: 'var(--ui-text-primary, var(--foreground, CanvasText))'
+        },
+        children: [
+          jsx('select', {
+            'aria-label': 'Select design',
+            value: selectedDesign || '',
+            disabled: designs.length === 0,
+            onChange: event => setSelectedDesign(event.target.value || null),
+            style: {
+              flex: '1 1 130px',
+              minWidth: '110px',
+              maxWidth: '220px',
+              padding: '2px 4px',
+              borderRadius: '6px',
+              border: '1px solid var(--ui-stroke-secondary, var(--border, GrayText))',
+              color: 'var(--ui-text-primary, var(--foreground, CanvasText))',
+              background: 'var(--card, Canvas)'
+            },
+            children: designs.length
+              ? designs.map(item =>
+                  jsx(
+                    'option',
+                    {
+                      value: item.name,
+                      children: item.readonly ? `${item.name} (bundled)` : item.name
+                    },
+                    item.name
+                  )
+                )
+              : jsx('option', { value: '', children: 'No designs' })
+          }),
+          selectedInfo && selectedInfo.readonly
+            ? jsx('span', { style: badgeStyle, children: 'read-only' })
+            : null,
+          selectedInfo && selectedInfo.readonly
+            ? jsx('button', {
+                type: 'button',
+                onClick: handleCopy,
+                disabled: copying,
+                style: { ...buttonStyle, opacity: copying ? 0.5 : 1 },
+                children: copying ? 'Copying…' : 'Copy to workspace'
+              })
+            : null,
+          jsx('button', {
+            type: 'button',
+            onClick: handleReload,
+            disabled: !selectedDesign,
+            style: buttonStyle,
+            children: 'Reload'
+          })
+        ]
+      }),
+      jsxs('div', {
+        className: 'flex items-center gap-1.5 px-2 py-1',
+        style: {
+          borderBottom: '1px solid var(--ui-stroke-secondary, var(--border, GrayText))',
+          color: 'var(--ui-text-secondary, var(--muted-foreground, GrayText))'
+        },
+        children: [
+          jsx('span', {
+            style: {
+              ...badgeStyle,
+              color:
+                viewerStatus.status === 'error'
+                  ? 'var(--destructive, Mark)'
+                  : 'var(--ui-text-secondary, var(--muted-foreground, GrayText))',
+              borderColor:
+                viewerStatus.status === 'error'
+                  ? 'var(--destructive, Mark)'
+                  : 'var(--ui-stroke-secondary, var(--border, GrayText))'
+            },
+            title: statusLabel,
+            children: statusLabel
+          }),
+          dirty
+            ? jsx('span', {
+                style: {
+                  ...badgeStyle,
+                  borderColor: 'var(--ui-accent, var(--accent, Highlight))',
+                  color: 'var(--ui-accent, var(--accent, Highlight))'
+                },
+                children: 'modified'
+              })
+            : null
+        ]
+      }),
+      jsx('div', {
+        className: 'min-h-0 flex-1',
+        style: { minHeight: 0 },
+        children: jsx(SandboxedFrame, {
+          ref: frameRef,
+          src: dataUrl,
+          title: '3D model',
+          className: 'size-full border-0'
+        })
+      })
+    ]
   })
 }
 

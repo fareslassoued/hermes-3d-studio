@@ -16,9 +16,9 @@ import logging
 import sys
 import threading
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter
 from fastapi.responses import JSONResponse, Response
 
 logger = logging.getLogger(__name__)
@@ -50,17 +50,6 @@ _bundle_lock = threading.Lock()
 _bundle_cache: Dict[str, Any] = {"key": None, "html": None, "version": None}
 
 
-class DesignStoreError(Exception):
-    """Domain error carrying a clean HTTP response contract."""
-
-    def __init__(self, status: int, code: str, message: str, **extra: Any) -> None:
-        super().__init__(message)
-        self.status = status
-        self.code = code
-        self.message = message
-        self.extra = extra
-
-
 def _load_sibling(name: str):
     """Load a sibling module safely in package and standalone modes."""
     if __package__:
@@ -81,6 +70,10 @@ def _load_sibling(name: str):
         sys.modules.pop(module_name, None)
         raise
     return module
+
+
+design_store = _load_sibling("design_store")
+DesignStoreError = design_store.DesignStoreError
 
 
 def _json_error(status: int, code: str, message: str, **extra: Any) -> JSONResponse:
@@ -179,3 +172,82 @@ def get_viewer_bundle() -> Response:
     except Exception:
         logger.exception("Failed to build viewer bundle")
         return _json_error(500, "viewer_bundle_failed", "Unable to build the 3D viewer bundle.")
+
+
+@router.get("/designs")
+def get_designs(include_examples: bool = False) -> Response:
+    try:
+        data = design_store.list_designs(include_examples=include_examples)
+        return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+    except DesignStoreError as exc:
+        return _error_from_exception(exc)
+    except Exception:
+        logger.exception("Failed to list designs")
+        return _json_error(500, "internal_error", "Unable to list designs.")
+
+
+@router.post("/examples/{name}/copy")
+def copy_example_route(name: str) -> Response:
+    try:
+        data = design_store.copy_example(name)
+        return JSONResponse(content=data)
+    except DesignStoreError as exc:
+        return _error_from_exception(exc)
+    except Exception:
+        logger.exception("Failed to copy example %r", name)
+        return _json_error(500, "internal_error", "Unable to copy the bundled example.")
+
+
+@router.get("/model/{name}/meta")
+def get_model_meta(name: str) -> Response:
+    try:
+        data = design_store.model_meta(name)
+        return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+    except DesignStoreError as exc:
+        return _error_from_exception(exc)
+    except Exception:
+        logger.exception("Failed to read model metadata for %r", name)
+        return _json_error(500, "internal_error", "Unable to read model metadata.")
+
+
+@router.get("/model/{name}")
+def get_model(name: str, format: Optional[str] = None) -> Response:
+    try:
+        if format == "json":
+            data = design_store.model_json(name)
+            return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+        info = design_store.resolve_model(name, with_metrics=False)
+        payload = info["path"].read_bytes()
+        headers = {
+            "ETag": info["etag"],
+            "Last-Modified": info["last_modified"],
+            "Cache-Control": "no-store",
+        }
+        return Response(content=payload, media_type="application/sla", headers=headers)
+    except DesignStoreError as exc:
+        return _error_from_exception(exc)
+    except Exception:
+        logger.exception("Failed to serve model %r", name)
+        return _json_error(500, "internal_error", "Unable to serve the model.")
+
+
+@router.get("/design/{name}")
+def get_design(name: str) -> Response:
+    try:
+        data = design_store.get_design_info(name)
+        return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+    except DesignStoreError as exc:
+        return _error_from_exception(exc)
+    except Exception:
+        logger.exception("Failed to read design %r", name)
+        return _json_error(500, "internal_error", "Unable to read the design.")
+
+
+@router.get("/model/{rest:path}")
+def get_model_catchall(rest: str) -> Response:
+    return _json_error(400, "invalid_name", "Invalid design name.")
+
+
+@router.get("/design/{rest:path}")
+def get_design_catchall(rest: str) -> Response:
+    return _json_error(400, "invalid_name", "Invalid design name.")

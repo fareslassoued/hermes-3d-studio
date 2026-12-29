@@ -130,3 +130,161 @@ def test_viewer_bundle_stable_and_cached(client):
     second = client.get("/api/plugins/bambu-lab/viewer-bundle").json()
     assert first["html"] == second["html"]
     assert first["version"] == second["version"]
+
+
+# ── M1: workspace discovery, STL serving, and metadata ─────────────────────
+
+
+def test_designs_empty_workspace_falls_back_to_bundled(client, workspace_env, monkeypatch):
+    monkeypatch.setenv("OPENSCAD_PATH", str(workspace_env.parent / "missing-openscad"))
+    resp = client.get("/api/plugins/bambu-lab/designs")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ok"] is True
+    assert data["workspace"] == str(workspace_env)
+    assert data["workspace_empty"] is True
+    assert data["has_openscad"] is False
+    assert [d["name"] for d in data["designs"]] == ["test-cube"]
+    assert data["designs"][0]["readonly"] is True
+    assert data["designs"][0]["source"] == "bundled"
+
+
+def test_designs_lists_workspace_and_include_examples(client, examples_workspace):
+    resp = client.get("/api/plugins/bambu-lab/designs")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["workspace_empty"] is False
+    assert [d["name"] for d in data["designs"]] == ["test-cube"]
+    assert data["designs"][0]["readonly"] is False
+
+    # Add a second design and request include_examples.
+    other = examples_workspace / "funnel"
+    (other / "exports").mkdir(parents=True)
+    (other / "funnel.scad").write_text("cube(5);\n", encoding="utf-8")
+    resp = client.get("/api/plugins/bambu-lab/designs?include_examples=1")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert [d["name"] for d in data["designs"]] == ["funnel", "test-cube"]
+    assert data["designs"][1]["readonly"] is False
+
+
+def test_copy_example_endpoint(client, workspace_env):
+    resp = client.post("/api/plugins/bambu-lab/examples/test-cube/copy")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ok"] is True
+    assert data["name"] == "test-cube"
+    assert (workspace_env / "test-cube" / "test-cube.scad").is_file()
+    assert (workspace_env / "test-cube" / "exports" / "test-cube.stl").is_file()
+
+    resp = client.post("/api/plugins/bambu-lab/examples/test-cube/copy")
+    assert resp.status_code == 409
+    assert resp.json()["error"] == "design_exists"
+
+    resp = client.post("/api/plugins/bambu-lab/examples/unknown/copy")
+    assert resp.status_code == 404
+    assert resp.json()["error"] == "unknown_example"
+
+    resp = client.post("/api/plugins/bambu-lab/examples/bad..name/copy")
+    assert resp.status_code == 400
+
+
+def test_model_raw_json_and_meta(client, workspace_env):
+    raw = client.get("/api/plugins/bambu-lab/model/test-cube")
+    assert raw.status_code == 200
+    assert raw.headers["content-type"].startswith(("application/sla", "model/stl"))
+    assert raw.headers["cache-control"] == "no-store"
+    assert raw.headers.get("etag")
+    assert raw.headers.get("last-modified", "").endswith("GMT")
+    expected = (ROOT / "examples" / "test-cube.stl").read_bytes()
+    assert raw.content == expected
+
+    meta_resp = client.get("/api/plugins/bambu-lab/model/test-cube/meta")
+    assert meta_resp.status_code == 200
+    meta = meta_resp.json()
+    assert meta["ok"] is True
+    assert meta["name"] == "test-cube"
+    assert meta["readonly"] is True
+    assert meta["has_model"] is True
+    assert meta["filename"] == "test-cube.stl"
+    assert meta["size"] == len(expected)
+    assert meta["etag"] == raw.headers["etag"]
+    assert meta["scad_mtime_ms"] is not None
+
+    json_resp = client.get("/api/plugins/bambu-lab/model/test-cube?format=json")
+    assert json_resp.status_code == 200
+    data = json_resp.json()
+    assert data["ok"] is True
+    assert data["readonly"] is True
+    assert data["etag"] == raw.headers["etag"]
+    assert base64.b64decode(data["stl_base64"]) == expected
+    assert data["bbox"]["size"] == [20.0, 20.0, 15.0]
+    assert data["triangles"] == 20
+    assert data["watertight"] is True
+    assert data["volume"] > 0
+    assert data["metrics"]["bbox"]["size"] == [20.0, 20.0, 15.0]
+
+
+def test_model_traversal_names_are_clean_400_json(client, workspace_env):
+    for path in (
+        "/api/plugins/bambu-lab/model/bad..name",
+        "/api/plugins/bambu-lab/model/bad%5Cname/meta",
+        "/api/plugins/bambu-lab/model/bad..name?format=json",
+    ):
+        resp = client.get(path)
+        assert resp.status_code == 400, path
+        data = resp.json()
+        assert data["ok"] is False
+        assert data["error"] == "invalid_name"
+        assert "message" in data
+
+    resp = client.get("/api/plugins/bambu-lab/model/nested/extra/path")
+    assert resp.status_code == 400
+    assert resp.json()["ok"] is False
+
+
+def test_model_json_size_cap(client, workspace_env, monkeypatch):
+    ds = sys.modules["hermes_bambu_lab_design_store"]
+    monkeypatch.setattr(ds, "MAX_JSON_MODEL_BYTES", 10)
+    resp = client.get("/api/plugins/bambu-lab/model/test-cube?format=json")
+    assert resp.status_code == 413
+    data = resp.json()
+    assert data["ok"] is False
+    assert data["error"] == "model_too_large"
+
+
+def test_design_info_route_read_only_source(client, workspace_env):
+    resp = client.get("/api/plugins/bambu-lab/design/test-cube")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ok"] is True
+    assert data["name"] == "test-cube"
+    assert data["readonly"] is True
+    assert "width = 20;" in data["scad"]
+    assert data["has_model"] is True
+    assert data["model_meta"]["has_model"] is True
+
+    resp = client.get("/api/plugins/bambu-lab/design/nope")
+    assert resp.status_code == 404
+    assert resp.json()["error"] == "design_not_found"
+
+    resp = client.get("/api/plugins/bambu-lab/design/bad..name")
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "invalid_name"
+
+
+def test_model_meta_no_model_workspace_design(client, workspace_env):
+    design = workspace_env / "bare"
+    design.mkdir(parents=True)
+    (design / "bare.scad").write_text("cube(3);\n", encoding="utf-8")
+    resp = client.get("/api/plugins/bambu-lab/model/bare/meta")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["has_model"] is False
+    assert data["etag"] is None
+    assert data["size"] == 0
+    assert data["filename"] is None
+
+    resp = client.get("/api/plugins/bambu-lab/model/bare")
+    assert resp.status_code == 404
+    assert resp.json()["error"] == "no_model"

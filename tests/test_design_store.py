@@ -1,0 +1,311 @@
+"""Tests for workspace discovery, STL analysis, and design model resolution."""
+
+from __future__ import annotations
+
+import base64
+import importlib.util
+import os
+import struct
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+STORE_PATH = ROOT / "dashboard" / "design_store.py"
+
+
+def load_design_store():
+    name = "hermes_bambu_lab_design_store"
+    existing = sys.modules.get(name)
+    if existing is not None:
+        return existing
+    spec = importlib.util.spec_from_file_location(name, STORE_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="session")
+def ds():
+    return load_design_store()
+
+
+def cube_triangles(dx=2.0, dy=3.0, dz=4.0):
+    p = [
+        (0.0, 0.0, 0.0),
+        (dx, 0.0, 0.0),
+        (dx, dy, 0.0),
+        (0.0, dy, 0.0),
+        (0.0, 0.0, dz),
+        (dx, 0.0, dz),
+        (dx, dy, dz),
+        (0.0, dy, dz),
+    ]
+    faces = [
+        (0, 3, 2), (0, 2, 1),
+        (4, 5, 6), (4, 6, 7),
+        (0, 1, 5), (0, 5, 4),
+        (3, 7, 6), (3, 6, 2),
+        (0, 4, 7), (0, 7, 3),
+        (1, 2, 6), (1, 6, 5),
+    ]
+    return [(p[a], p[b], p[c]) for a, b, c in faces]
+
+
+def make_ascii_stl(triangles):
+    lines = ["solid test"]
+    for tri in triangles:
+        lines.append(" facet normal 0 0 0")
+        lines.append("  outer loop")
+        for vertex in tri:
+            lines.append(f"   vertex {vertex[0]} {vertex[1]} {vertex[2]}")
+        lines.append("  endloop")
+        lines.append(" endfacet")
+    lines.append("endsolid test")
+    return ("\n".join(lines) + "\n").encode("ascii")
+
+
+def make_binary_stl(triangles):
+    out = bytearray(b"binary test".ljust(80, b" "))
+    out += struct.pack("<I", len(triangles))
+    for a, b, c in triangles:
+        out += struct.pack("<12fH", 0.0, 0.0, 0.0, *a, *b, *c, 0)
+    return bytes(out)
+
+
+def write_design(workspace: Path, name: str, scad: str = "cube(10);\n", stl_bytes: bytes | None = None):
+    design_dir = workspace / name
+    exports = design_dir / "exports"
+    exports.mkdir(parents=True, exist_ok=True)
+    (design_dir / f"{name}.scad").write_text(scad, encoding="utf-8")
+    if stl_bytes is not None:
+        (exports / f"{name}.stl").write_bytes(stl_bytes)
+    return design_dir
+
+
+def test_validate_design_name_accepts_and_rejects(ds):
+    for good in ("test-cube", "A1.foo_bar", "x", "a" * 64):
+        assert ds.validate_design_name(good) == good
+    for bad in ("", "..", "a..b", "a/b", "a\\b", "a\x00b", ".hidden", "-x", "_x", "a" * 65, "a b"):
+        with pytest.raises(ds.DesignStoreError) as excinfo:
+            ds.validate_design_name(bad)
+        assert excinfo.value.status == 400
+        assert excinfo.value.code == "invalid_name"
+
+
+def test_workspace_root_env_or_default(ds, tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENSCAD_MCP_WORKSPACE", str(tmp_path / "custom"))
+    assert ds.workspace_root() == tmp_path / "custom"
+    monkeypatch.setenv("OPENSCAD_MCP_WORKSPACE", "   ")
+    assert ds.workspace_root() == Path.home() / "openscad-designs"
+
+
+def test_analyze_stl_binary_cube_metrics(ds):
+    data = make_binary_stl(cube_triangles(2, 3, 4))
+    metrics = ds.analyze_stl(data)
+    assert metrics["bbox"]["min"] == [0.0, 0.0, 0.0]
+    assert metrics["bbox"]["max"] == [2.0, 3.0, 4.0]
+    assert metrics["bbox"]["size"] == [2.0, 3.0, 4.0]
+    assert metrics["triangles"] == 12
+    assert metrics["watertight"] is True
+    assert metrics["volume"] == pytest.approx(24.0, rel=1e-5)
+
+
+def test_analyze_stl_ascii_matches_binary(ds):
+    triangles = cube_triangles(5, 6, 7)
+    binary = ds.analyze_stl(make_binary_stl(triangles))
+    ascii_metrics = ds.analyze_stl(make_ascii_stl(triangles))
+    assert ascii_metrics["bbox"] == binary["bbox"]
+    assert ascii_metrics["triangles"] == 12
+    assert ascii_metrics["watertight"] is True
+    assert ascii_metrics["volume"] == pytest.approx(210.0, rel=1e-5)
+
+
+def test_analyze_stl_open_mesh_not_watertight(ds):
+    triangles = cube_triangles(1, 1, 1)[:-2]  # remove one face (2 triangles)
+    metrics = ds.analyze_stl(make_ascii_stl(triangles))
+    assert metrics["triangles"] == 10
+    assert metrics["watertight"] is False
+    single = ds.analyze_stl(make_ascii_stl([((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))]))
+    assert single["triangles"] == 1
+    assert single["watertight"] is False
+
+
+def test_analyze_stl_invalid_and_empty(ds):
+    for data in (b"", b"not an stl", b"solid x\nendsolid x\n"):
+        with pytest.raises(ValueError):
+            ds.analyze_stl(data)
+
+
+def test_list_designs_missing_workspace_falls_back_to_bundled(ds, workspace_env, monkeypatch):
+    monkeypatch.setenv("OPENSCAD_PATH", str(workspace_env.parent / "missing-openscad"))
+    result = ds.list_designs()
+    assert result["ok"] is True
+    assert result["workspace_empty"] is True
+    assert result["has_openscad"] is False
+    names = [d["name"] for d in result["designs"]]
+    assert names == ["test-cube"]
+    entry = result["designs"][0]
+    assert entry["readonly"] is True
+    assert entry["source"] == "bundled"
+    assert entry["has_scad"] is True
+    assert entry["has_model"] is True
+
+
+def test_list_designs_empty_workspace_dir_falls_back(ds, workspace_env):
+    workspace_env.mkdir(parents=True)
+    result = ds.list_designs()
+    assert result["workspace_empty"] is True
+    assert [d["source"] for d in result["designs"]] == ["bundled"]
+
+
+def test_list_designs_workspace_and_include_examples(ds, workspace_env):
+    write_design(workspace_env, "funnel", stl_bytes=make_ascii_stl(cube_triangles(1, 1, 1)))
+    plain = ds.list_designs()
+    assert plain["workspace_empty"] is False
+    assert [d["name"] for d in plain["designs"]] == ["funnel"]
+    funnel = plain["designs"][0]
+    assert funnel["readonly"] is False
+    assert funnel["source"] == "workspace"
+    assert funnel["has_scad"] is True
+    assert funnel["has_model"] is True
+
+    with_examples = ds.list_designs(include_examples=True)
+    assert [d["name"] for d in with_examples["designs"]] == ["funnel", "test-cube"]
+    assert with_examples["designs"][1]["readonly"] is True
+
+
+def test_list_designs_does_not_duplicate_workspace_test_cube(ds, workspace_env):
+    write_design(workspace_env, "test-cube", stl_bytes=make_ascii_stl(cube_triangles(1, 1, 1)))
+    result = ds.list_designs(include_examples=True)
+    assert [d["name"] for d in result["designs"]] == ["test-cube"]
+    assert result["designs"][0]["readonly"] is False
+
+
+def test_copy_example_creates_workspace_design(ds, workspace_env):
+    result = ds.copy_example("test-cube")
+    assert result["ok"] is True
+    assert result["readonly"] is False
+    design_dir = workspace_env / "test-cube"
+    assert (design_dir / "test-cube.scad").is_file()
+    assert (design_dir / "exports" / "test-cube.stl").is_file()
+    assert (design_dir / "test-cube.scad").read_bytes() == (ROOT / "examples" / "test-cube.scad").read_bytes()
+
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.copy_example("test-cube")
+    assert excinfo.value.status == 409
+    assert excinfo.value.code == "design_exists"
+
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.copy_example("nope")
+    assert excinfo.value.status == 404
+    assert excinfo.value.code == "unknown_example"
+
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.copy_example("../evil")
+    assert excinfo.value.status == 400
+
+
+def test_resolve_model_prefers_newest_export_and_falls_back(ds, workspace_env):
+    design_dir = write_design(workspace_env, "multi")
+    exports = design_dir / "exports"
+    old = exports / "old.stl"
+    new = exports / "new.stl"
+    old.write_bytes(make_ascii_stl(cube_triangles(1, 1, 1)))
+    new.write_bytes(make_ascii_stl(cube_triangles(2, 2, 2)))
+    os.utime(old, (1_000_000_000, 1_000_000_000))
+    os.utime(new, (1_000_000_100, 1_000_000_100))
+    info = ds.resolve_model("multi")
+    assert info["filename"] == "new.stl"
+    assert info["readonly"] is False
+    assert info["metrics"]["bbox"]["size"] == [2.0, 2.0, 2.0]
+    assert info["etag"].startswith('"')
+    assert info["last_modified"].endswith("GMT")
+    assert info["mtime_ms"] == 1_000_000_100_000
+
+    # Fallback to <design>/<design>.stl when exports/ has no STL.
+    fallback = design_dir / "multi.stl"
+    fallback.write_bytes(make_ascii_stl(cube_triangles(3, 3, 3)))
+    for entry in exports.iterdir():
+        entry.unlink()
+    info = ds.resolve_model("multi")
+    assert info["filename"] == "multi.stl"
+    assert info["metrics"]["bbox"]["size"] == [3.0, 3.0, 3.0]
+
+
+def test_resolve_model_bundled_readonly_and_missing(ds, workspace_env):
+    info = ds.resolve_model("test-cube")
+    assert info["readonly"] is True
+    assert info["source"] == "bundled"
+    assert info["filename"] == "test-cube.stl"
+    assert info["metrics"]["watertight"] is True
+    assert info["metrics"]["bbox"]["size"] == [20.0, 20.0, 15.0]
+
+    write_design(workspace_env, "empty", scad="cube(1);\n")
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.resolve_model("empty")
+    assert excinfo.value.status == 404
+    assert excinfo.value.code == "no_model"
+
+    meta = ds.model_meta("empty")
+    assert meta["has_model"] is False
+    assert meta["etag"] is None
+    assert meta["size"] == 0
+    assert meta["filename"] is None
+    assert meta["scad_mtime_ms"] is not None
+
+
+def test_model_meta_and_model_json(ds, workspace_env):
+    stl = make_ascii_stl(cube_triangles(2, 3, 4))
+    write_design(workspace_env, "part", stl_bytes=stl)
+    meta = ds.model_meta("part")
+    assert meta["ok"] is True
+    assert meta["has_model"] is True
+    assert meta["readonly"] is False
+    assert meta["size"] == len(stl)
+    assert meta["filename"] == "part.stl"
+    assert meta["etag"]
+    payload = ds.model_json("part")
+    assert payload["ok"] is True
+    assert payload["etag"] == meta["etag"]
+    assert payload["metrics"]["triangles"] == 12
+    assert payload["bbox"]["size"] == [2.0, 3.0, 4.0]
+    assert payload["volume"] == pytest.approx(24.0, rel=1e-5)
+    assert payload["watertight"] is True
+    assert base64.b64decode(payload["stl_base64"]) == stl
+
+
+def test_model_json_too_large(ds, workspace_env, monkeypatch):
+    write_design(workspace_env, "part", stl_bytes=make_ascii_stl(cube_triangles(1, 1, 1)))
+    monkeypatch.setattr(ds, "MAX_JSON_MODEL_BYTES", 10)
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.model_json("part")
+    assert excinfo.value.status == 413
+    assert excinfo.value.code == "model_too_large"
+
+
+def test_symlink_escape_rejected(ds, workspace_env, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.scad").write_text("cube(1);\n", encoding="utf-8")
+    workspace_env.mkdir(parents=True)
+    link = workspace_env / "evil"
+    link.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.resolve_model("evil")
+    assert excinfo.value.status == 400
+    assert excinfo.value.code == "invalid_name"
+    with pytest.raises(ds.DesignStoreError):
+        ds.get_design_info("evil")
+
+    # A symlinked export file pointing outside is also rejected.
+    design_dir = write_design(workspace_env, "good", scad="cube(1);\n")
+    (design_dir / "exports").rmdir()
+    (design_dir / "exports").symlink_to(outside, target_is_directory=True)
+    (outside / "good.stl").write_bytes(make_ascii_stl(cube_triangles(1, 1, 1)))
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.resolve_model("good")
+    assert excinfo.value.status == 400
