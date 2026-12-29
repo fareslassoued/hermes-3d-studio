@@ -106,6 +106,38 @@ function buildRestCall(action, payload) {
       opts: { method: 'POST', timeoutMs: 30000 }
     }
   }
+  if (action === 'notes-list') {
+    return {
+      path: `/notes/${encodeName(name)}`,
+      opts: { timeoutMs: 30000 }
+    }
+  }
+  if (action === 'notes-add') {
+    return {
+      path: `/notes/${encodeName(name)}`,
+      opts: {
+        method: 'POST',
+        body: {
+          point: Array.isArray(data.point) ? data.point : [],
+          text: typeof data.text === 'string' ? data.text : '',
+          author: typeof data.author === 'string' ? data.author : 'user'
+        },
+        timeoutMs: 30000
+      }
+    }
+  }
+  if (action === 'notes-delete') {
+    const noteId =
+      typeof data.noteId === 'string'
+        ? data.noteId
+        : typeof data.note_id === 'string'
+          ? data.note_id
+          : ''
+    return {
+      path: `/notes/${encodeName(name)}/${encodeURIComponent(noteId)}`,
+      opts: { method: 'DELETE', timeoutMs: 30000 }
+    }
+  }
   throw new Error(`Unsupported action: ${String(action)}`)
 }
 
@@ -141,6 +173,54 @@ function normalizeRestError(err) {
     message,
     body: body || undefined
   }
+}
+
+function formatCoord(value) {
+  const num = Number(value)
+  return Number.isFinite(num) ? num.toFixed(1) : '0.0'
+}
+
+function formatParamValue(value) {
+  if (typeof value === 'string') return JSON.stringify(value)
+  if (value === undefined || value === null) return '—'
+  return String(value)
+}
+
+function formatAskHermesBlock(data) {
+  const payload = data && typeof data === 'object' ? data : {}
+  const lines = ['[3D model tweak request]']
+  const design = typeof payload.design === 'string' && payload.design ? payload.design : 'unknown'
+  const params = payload.params && typeof payload.params === 'object' ? payload.params : {}
+  const changed = Array.isArray(params.changed) ? params.changed : []
+  let designLine = `design: ${design}`
+  if (changed.length > 0) {
+    const parts = changed
+      .filter(entry => entry && typeof entry === 'object' && typeof entry.name === 'string')
+      .map(
+        entry =>
+          `${entry.name}=${formatParamValue(entry.value)} (was ${formatParamValue(entry.saved)})`
+      )
+    if (parts.length > 0) designLine += ` · params: ${parts.join(', ')}`
+  }
+  lines.push(designLine)
+  const noteList = []
+  if (payload.note && typeof payload.note === 'object') {
+    noteList.push(payload.note)
+  } else if (Array.isArray(payload.notes)) {
+    for (const note of payload.notes) {
+      if (note && typeof note === 'object') noteList.push(note)
+    }
+  }
+  for (const note of noteList) {
+    if (!Array.isArray(note.point) || note.point.length !== 3) continue
+    const coords = note.point.map(formatCoord).join(', ')
+    const text =
+      typeof note.text === 'string'
+        ? note.text.replace(/\s+/g, ' ').replace(/"/g, '\\"')
+        : ''
+    lines.push(`note at point (${coords}): "${text}"`)
+  }
+  return lines.join('\n')
 }
 
 function BackendUnavailable({ onRetry }) {
@@ -311,6 +391,36 @@ function ViewerPane({ ctx }) {
         })
         return
       }
+      if (data.type === 'ask') {
+        const block = formatAskHermesBlock(data)
+        ;(async () => {
+          try {
+            const ok = await host.composer.insertText(null, block, { mode: 'block' })
+            if (ok) {
+              host.composer.focus(null)
+              host.notify({
+                kind: 'success',
+                title: 'Added to chat composer',
+                message: 'Tweak request inserted — review and send it when ready.'
+              })
+            } else {
+              host.notify({
+                kind: 'warning',
+                title: 'No active chat composer',
+                message: 'Focus a chat composer and click Ask Hermes again.'
+              })
+            }
+          } catch (err) {
+            host.notify({
+              kind: 'error',
+              title: 'Unable to add to composer',
+              message:
+                err && typeof err.message === 'string' ? err.message : 'Composer request failed.'
+            })
+          }
+        })()
+        return
+      }
       if (data.type === 'request') {
         const id = data.id
         const action = data.action
@@ -379,13 +489,16 @@ function ViewerPane({ ctx }) {
     setCopying(true)
     try {
       await copyExample(selectedDesign)
+      // setSelectedDesign(name) is a no-op when the bundled example is already
+      // selected, so explicitly reload the frame to pick up write permissions.
+      postToFrame({ source: 'bambu-host', type: 'reload', design: selectedDesign })
     } catch (err) {
       const normalized = normalizeRestError(err)
       host.notify({ kind: 'error', title: 'Copy failed', message: normalized.message })
     } finally {
       setCopying(false)
     }
-  }, [copyExample, copying, selectedDesign])
+  }, [copyExample, copying, postToFrame, selectedDesign])
 
   const handleReload = useCallback(() => {
     if (!selectedDesign) return

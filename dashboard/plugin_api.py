@@ -314,6 +314,46 @@ def post_design_source(name: str, payload: Any = Body(default=None)) -> Response
         return _json_error(500, "internal_error", "Unable to save the design source.")
 
 
+@router.get("/notes/{name}")
+def get_notes_route(name: str) -> Response:
+    try:
+        data = design_store.get_notes(name)
+        return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+    except DesignStoreError as exc:
+        return _error_from_exception(exc)
+    except Exception:
+        logger.exception("Failed to read notes for %r", name)
+        return _json_error(500, "internal_error", "Unable to read the design notes.")
+
+
+@router.post("/notes/{name}")
+def post_notes_route(name: str, payload: Any = Body(default=None)) -> Response:
+    try:
+        data = design_store.add_note(name, payload)
+        return JSONResponse(
+            content=data,
+            status_code=201,
+            headers={"Cache-Control": "no-store"},
+        )
+    except DesignStoreError as exc:
+        return _error_from_exception(exc)
+    except Exception:
+        logger.exception("Failed to add note for %r", name)
+        return _json_error(500, "internal_error", "Unable to add the design note.")
+
+
+@router.delete("/notes/{name}/{note_id}")
+def delete_notes_route(name: str, note_id: str) -> Response:
+    try:
+        data = design_store.delete_note(name, note_id)
+        return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+    except DesignStoreError as exc:
+        return _error_from_exception(exc)
+    except Exception:
+        logger.exception("Failed to delete note %r for %r", note_id, name)
+        return _json_error(500, "internal_error", "Unable to delete the design note.")
+
+
 @router.get("/model/{rest:path}")
 def get_model_catchall(rest: str) -> Response:
     return _json_error(400, "invalid_name", "Invalid design name.")
@@ -321,4 +361,19 @@ def get_model_catchall(rest: str) -> Response:
 
 @router.get("/design/{rest:path}")
 def get_design_catchall(rest: str) -> Response:
+    return _json_error(400, "invalid_name", "Invalid design name.")
+
+
+@router.get("/notes/{rest:path}")
+def get_notes_catchall(rest: str) -> Response:
+    return _json_error(400, "invalid_name", "Invalid design name.")
+
+
+@router.post("/notes/{rest:path}")
+def post_notes_catchall(rest: str) -> Response:
+    return _json_error(400, "invalid_name", "Invalid design name.")
+
+
+@router.delete("/notes/{rest:path}")
+def delete_notes_catchall(rest: str) -> Response:
     return _json_error(400, "invalid_name", "Invalid design name.")

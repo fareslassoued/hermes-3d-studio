@@ -351,6 +351,185 @@
     padding: 16px;
   }
   #empty-hint.visible { display: flex; }
+  #pin-markers {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .pin-badge {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    border-radius: 999px;
+    border: 1px solid var(--viewer-card);
+    background: var(--viewer-accent);
+    color: var(--viewer-card);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1;
+    cursor: pointer;
+    pointer-events: auto;
+    transform: translate(-50%, -50%);
+    user-select: none;
+    box-shadow: 0 0 0 1px var(--viewer-stroke);
+  }
+  .pin-badge.selected {
+    background: var(--viewer-destructive);
+    box-shadow: 0 0 0 2px var(--viewer-accent);
+  }
+  .pin-badge.hidden { display: none; }
+  #pin-form {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 6;
+    display: none;
+    width: min(290px, calc(100% - 24px));
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid var(--viewer-stroke);
+    background: color-mix(in srgb, var(--viewer-card) 96%, transparent);
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--viewer-text-primary) 18%, transparent);
+  }
+  #pin-form.visible { display: flex; }
+  #pin-form-title { font-weight: 600; }
+  #pin-form-coords {
+    color: var(--viewer-text-secondary);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+  }
+  #pin-form-input {
+    width: 100%;
+    min-height: 54px;
+    resize: vertical;
+    border: 1px solid var(--viewer-stroke);
+    border-radius: 6px;
+    padding: 5px 6px;
+    background: transparent;
+  }
+  #pin-form-hint {
+    display: none;
+    color: var(--viewer-text-secondary);
+    font-size: 10px;
+  }
+  #pin-form-hint.visible { display: block; }
+  #pin-form-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+  #ask-readout {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    z-index: 7;
+    display: none;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--viewer-accent);
+    background: color-mix(in srgb, var(--viewer-card) 94%, transparent);
+    color: var(--viewer-text-primary);
+    max-height: 40%;
+    overflow-y: auto;
+  }
+  #ask-readout.visible { display: block; }
+  #ask-readout-text {
+    margin: 0 0 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    white-space: pre-wrap;
+  }
+  #notes-panel {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 38%;
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--viewer-stroke);
+  }
+  #notes-header {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--viewer-stroke);
+    font-weight: 600;
+    flex: 0 0 auto;
+  }
+  #notes-count {
+    color: var(--viewer-text-secondary);
+    font-weight: 400;
+  }
+  #notes-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 4px 8px 8px;
+  }
+  #notes-empty {
+    color: var(--viewer-text-secondary);
+    font-size: 10px;
+    padding: 4px 0;
+  }
+  .note-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 5px 4px;
+    border-bottom: 1px solid color-mix(in srgb, var(--viewer-stroke) 45%, transparent);
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .note-row:last-child { border-bottom: none; }
+  .note-row.selected {
+    background: color-mix(in srgb, var(--viewer-accent) 16%, transparent);
+  }
+  .note-row-head {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .note-row-index {
+    color: var(--viewer-accent);
+    font-weight: 600;
+  }
+  .note-row-coords {
+    color: var(--viewer-text-secondary);
+    font-size: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .note-row-delete {
+    margin-left: auto;
+    padding: 0 5px;
+    border-radius: 4px;
+    font-size: 10px;
+  }
+  .note-row-text { overflow-wrap: anywhere; }
+  .note-row-unsaved {
+    color: var(--viewer-text-secondary);
+    font-size: 10px;
+    font-style: italic;
+  }
+  #btn-ask-hermes {
+    border-color: var(--viewer-accent);
+    background: color-mix(in srgb, var(--viewer-accent) 18%, transparent);
+    font-weight: 600;
+  }
+  #btn-ask-hermes:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--viewer-accent) 28%, transparent);
+  }
   textarea[readonly] { opacity: 0.82; }
 </style>
 <script type="importmap">
@@ -374,6 +553,7 @@
       <button type="button" id="btn-fit" title="Fit model in view">Fit</button>
       <button type="button" id="btn-material" title="Toggle material">Material: Standard</button>
       <button type="button" id="btn-edges" class="active" title="Toggle CAD edges">Edges</button>
+      <button type="button" id="btn-pin" title="Pin note on model (or Shift+Click)">Pin</button>
     </div>
     <button type="button" id="btn-params-toggle" class="active" title="Show or hide parameters">Parameters</button>
     <div id="design-label">No design selected</div>
@@ -381,6 +561,21 @@
   <div id="main">
     <div id="model-pane">
       <div id="viewport" aria-label="3D model viewport"></div>
+      <div id="pin-markers" aria-hidden="true"></div>
+      <div id="pin-form" role="dialog" aria-label="Pin note">
+        <div id="pin-form-title">Pin note</div>
+        <div id="pin-form-coords">(0, 0, 0)</div>
+        <textarea id="pin-form-input" placeholder="Describe what to change at this point…" aria-label="Pin note text"></textarea>
+        <div id="pin-form-hint"></div>
+        <div id="pin-form-actions">
+          <button type="button" id="btn-pin-cancel">Cancel</button>
+          <button type="button" id="btn-pin-save">Save note</button>
+        </div>
+      </div>
+      <div id="ask-readout" role="status">
+        <p id="ask-readout-text"></p>
+        <button type="button" id="btn-ask-readout-close">Close</button>
+      </div>
       <div id="banner" role="alert"></div>
       <div id="loading">Loading…</div>
       <div id="empty-hint">Waiting for a design…</div>
@@ -407,6 +602,13 @@
         <div id="param-form"></div>
         <div id="param-empty">No parameters found.</div>
       </div>
+      <div id="notes-panel" aria-label="Pin notes">
+        <div id="notes-header">
+          <span>Notes</span>
+          <span id="notes-count"></span>
+        </div>
+        <div id="notes-list"></div>
+      </div>
       <div id="param-actions">
         <div id="auto-apply-row">
           <input type="checkbox" id="auto-apply-toggle">
@@ -417,6 +619,7 @@
           <button type="button" id="btn-save">Save to .scad</button>
           <button type="button" id="btn-reset">Reset</button>
         </div>
+        <button type="button" id="btn-ask-hermes" title="Insert a tweak request into the Hermes chat composer">Ask Hermes</button>
         <div id="param-hint">Bundled example is read-only — copy it to your workspace to save changes.</div>
       </div>
     </aside>
@@ -457,6 +660,20 @@ const btnApply = document.getElementById('btn-apply');
 const btnSave = document.getElementById('btn-save');
 const btnReset = document.getElementById('btn-reset');
 const paramHint = document.getElementById('param-hint');
+const btnPin = document.getElementById('btn-pin');
+const pinMarkersContainer = document.getElementById('pin-markers');
+const pinForm = document.getElementById('pin-form');
+const pinFormCoords = document.getElementById('pin-form-coords');
+const pinFormInput = document.getElementById('pin-form-input');
+const pinFormHint = document.getElementById('pin-form-hint');
+const btnPinSave = document.getElementById('btn-pin-save');
+const btnPinCancel = document.getElementById('btn-pin-cancel');
+const notesList = document.getElementById('notes-list');
+const notesCount = document.getElementById('notes-count');
+const btnAskHermes = document.getElementById('btn-ask-hermes');
+const askReadout = document.getElementById('ask-readout');
+const askReadoutText = document.getElementById('ask-readout-text');
+const btnAskReadoutClose = document.getElementById('btn-ask-readout-close');
 
 const VAR_COLOR_MAP = {
   textPrimary: ['--ui-text-primary', '--foreground'],
@@ -631,6 +848,29 @@ async function standaloneRequest(action, payload = {}) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ scad: payload.scad })
     };
+  } else if (action === 'notes-list') {
+    url = `./notes/${name}`;
+  } else if (action === 'notes-add') {
+    url = `./notes/${name}`;
+    options = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        point: payload.point,
+        text: payload.text,
+        author: payload.author
+      })
+    };
+  } else if (action === 'notes-delete') {
+    const noteId = encodeURIComponent(
+      typeof payload.noteId === 'string'
+        ? payload.noteId
+        : typeof payload.note_id === 'string'
+          ? payload.note_id
+          : ''
+    );
+    url = `./notes/${name}/${noteId}`;
+    options = { method: 'DELETE' };
   } else {
     throw makeError({ error: 'unknown_action', message: `Unknown action: ${action}` });
   }
@@ -730,6 +970,37 @@ let modelGeometry = null;
 let edgesGeometry = null;
 let grid = null;
 
+// STLs are loaded in raw model space (no centering translation), so this
+// offset stays zero. Keep the helpers explicit so any future centering step
+// preserves model-space Pin Note coordinates.
+const modelOffset = new THREE.Vector3(0, 0, 0);
+const pinGroup = new THREE.Group();
+scene.add(pinGroup);
+const pinMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color('gray') });
+const pinSelectedMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color('gray') });
+let pinBadges = [];
+const pinTempVec = new THREE.Vector3();
+const pinCamDir = new THREE.Vector3();
+const raycaster = new THREE.Raycaster();
+const pointerNdc = new THREE.Vector2();
+let pointerDownInfo = null;
+
+function modelPointToWorld(point) {
+  return new THREE.Vector3(
+    Number(point[0]) + modelOffset.x,
+    Number(point[1]) + modelOffset.y,
+    Number(point[2]) + modelOffset.z
+  );
+}
+
+function worldPointToModel(point) {
+  return new THREE.Vector3(
+    point.x - modelOffset.x,
+    point.y - modelOffset.y,
+    point.z - modelOffset.z
+  );
+}
+
 function activeMaterial() {
   return useNormalMaterial ? normalMaterial : standardMaterial;
 }
@@ -762,6 +1033,7 @@ function refreshThemeColors() {
   const textSecondary = themeColor('textSecondary', 'gray');
   const accent = themeColor('accent', 'gray');
   const stroke = themeColor('stroke', 'gray');
+  const destructive = themeColor('destructive', 'gray');
   cubeMaterial.color.set(accent);
   cubeEdges.material.color.set(stroke);
   standardMaterial.color.set(accent);
@@ -769,6 +1041,8 @@ function refreshThemeColors() {
   hemisphere.color.set(textPrimary);
   hemisphere.groundColor.set(textSecondary);
   directional.color.set(textPrimary);
+  pinMaterial.color.set(accent);
+  pinSelectedMaterial.color.set(destructive);
   rebuildGrid();
 }
 
@@ -864,6 +1138,7 @@ function loadModelGeometryFromBase64(base64, { autoFrame }) {
   modelGroup.visible = true;
   demoGroup.visible = false;
   if (autoFrame) fitView();
+  rebuildPinMarkers();
 }
 
 // ── Viewer state ────────────────────────────────────────────────────────────
@@ -878,9 +1153,14 @@ const state = {
   metrics: null,
   paramPanelOpen: true,
   autoApply: false,
-  busy: false
+  busy: false,
+  pinMode: false,
+  notes: [],
+  selectedNoteId: null,
+  pinFormPoint: null
 };
 
+const localNotesByDesign = new Map();
 let autoApplyTimer = 0;
 let renderInFlight = false;
 let queuedPreviewParams = null;
@@ -941,6 +1221,8 @@ function updateActionButtons() {
   btnSourceSave.disabled = !state.design || state.readonly || state.busy;
   btnSourceRevert.disabled = sourceEditor.value === state.scadSaved;
   btnSourceCopy.disabled = !state.design || !state.readonly || state.busy;
+  btnPin.disabled = !state.design;
+  btnAskHermes.disabled = !state.design;
   paramHint.classList.toggle('visible', Boolean(state.readonly));
   sourceReadonlyHint.classList.toggle('visible', Boolean(state.readonly));
   sourceEditor.readOnly = Boolean(state.readonly);
@@ -1243,6 +1525,325 @@ function rebuildParamPanel() {
   updateDirtyUi();
 }
 
+// ── Pin notes and 3D markers ────────────────────────────────────────────────
+
+function clearPinMarkers() {
+  while (pinGroup.children.length > 0) {
+    const child = pinGroup.children.pop();
+    pinGroup.remove(child);
+    if (child.geometry) child.geometry.dispose();
+  }
+  pinMarkersContainer.textContent = '';
+  pinBadges = [];
+}
+
+function pinRadius() {
+  const sphere = modelGeometry && modelGeometry.boundingSphere;
+  const scale =
+    sphere && Number.isFinite(sphere.radius) && sphere.radius > 0 ? sphere.radius : 10;
+  return Math.max(scale * 0.03, 0.08);
+}
+
+function rebuildPinMarkers() {
+  clearPinMarkers();
+  if (!Array.isArray(state.notes) || state.notes.length === 0) return;
+  if (!modelMesh || !modelGroup.visible) return;
+  const geometry = new THREE.SphereGeometry(pinRadius(), 16, 12);
+  state.notes.forEach((note, index) => {
+    if (!note || !Array.isArray(note.point) || note.point.length !== 3) return;
+    const values = note.point.map(value => Number(value));
+    if (!values.every(value => Number.isFinite(value))) return;
+    const world = modelPointToWorld(values);
+    const selected = Boolean(note.id && note.id === state.selectedNoteId);
+    const mesh = new THREE.Mesh(geometry, selected ? pinSelectedMaterial : pinMaterial);
+    mesh.position.copy(world);
+    mesh.userData.noteId = note.id || '';
+    mesh.scale.setScalar(selected ? 1.3 : 1);
+    pinGroup.add(mesh);
+    const badge = document.createElement('button');
+    badge.type = 'button';
+    badge.className = 'pin-badge';
+    badge.textContent = String(index + 1);
+    badge.title = typeof note.text === 'string' ? note.text : '';
+    badge.addEventListener('click', event => {
+      event.stopPropagation();
+      selectNote(note.id);
+    });
+    pinMarkersContainer.appendChild(badge);
+    pinBadges.push({ el: badge, noteId: note.id || '', world });
+  });
+}
+
+function syncPinSelection() {
+  for (const mesh of pinGroup.children) {
+    const selected = Boolean(mesh.userData.noteId && mesh.userData.noteId === state.selectedNoteId);
+    mesh.material = selected ? pinSelectedMaterial : pinMaterial;
+    mesh.scale.setScalar(selected ? 1.3 : 1);
+  }
+  for (const entry of pinBadges) {
+    entry.el.classList.toggle('selected', Boolean(entry.noteId) && entry.noteId === state.selectedNoteId);
+  }
+}
+
+function rebuildNotesList() {
+  notesList.textContent = '';
+  const notes = Array.isArray(state.notes) ? state.notes : [];
+  notesCount.textContent = notes.length > 0 ? `(${notes.length})` : '';
+  if (notes.length === 0) {
+    const empty = document.createElement('div');
+    empty.id = 'notes-empty';
+    empty.textContent = 'No pin notes yet. Enable Pin or Shift+Click a point on the model.';
+    notesList.appendChild(empty);
+    return;
+  }
+  notes.forEach((note, index) => {
+    if (!note || typeof note !== 'object') return;
+    const row = document.createElement('div');
+    row.className = 'note-row';
+    row.classList.toggle('selected', Boolean(note.id) && note.id === state.selectedNoteId);
+    row.dataset.noteId = note.id || '';
+    const head = document.createElement('div');
+    head.className = 'note-row-head';
+    const idx = document.createElement('span');
+    idx.className = 'note-row-index';
+    idx.textContent = `#${index + 1}`;
+    head.appendChild(idx);
+    const coords = document.createElement('span');
+    coords.className = 'note-row-coords';
+    const point = Array.isArray(note.point) ? note.point : [];
+    coords.textContent = `(${point.map(value => fmtNumber(Number(value), 1)).join(', ')})`;
+    head.appendChild(coords);
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'note-row-delete';
+    del.title = 'Delete note';
+    del.textContent = '×';
+    del.addEventListener('click', event => {
+      event.stopPropagation();
+      deleteNote(note.id);
+    });
+    head.appendChild(del);
+    row.appendChild(head);
+    const text = document.createElement('div');
+    text.className = 'note-row-text';
+    text.textContent = typeof note.text === 'string' ? note.text : '';
+    row.appendChild(text);
+    if (note.unsaved) {
+      const unsaved = document.createElement('div');
+      unsaved.className = 'note-row-unsaved';
+      unsaved.textContent = '(unsaved — copy to workspace to persist)';
+      row.appendChild(unsaved);
+    }
+    row.addEventListener('click', () => selectNote(note.id));
+    notesList.appendChild(row);
+  });
+}
+
+function selectNote(noteId) {
+  const exists = (state.notes || []).some(note => note && note.id === noteId);
+  state.selectedNoteId = exists ? noteId : null;
+  syncPinSelection();
+  rebuildNotesList();
+}
+
+function afterNotesChanged() {
+  rebuildPinMarkers();
+  rebuildNotesList();
+  syncPinSelection();
+}
+
+function openPinForm(modelPoint) {
+  if (!state.design) return;
+  const rounded = modelPoint.toArray().map(value => Math.round(Number(value) * 1000) / 1000);
+  if (!rounded.every(value => Number.isFinite(value))) return;
+  state.pinFormPoint = rounded;
+  pinFormCoords.textContent = `(${rounded.map(value => fmtNumber(value, 2)).join(', ')})`;
+  pinFormInput.value = '';
+  pinFormHint.textContent = state.readonly
+    ? 'Read-only design — note kept in this session (unsaved — copy to workspace to persist).'
+    : '';
+  pinFormHint.classList.toggle('visible', Boolean(state.readonly));
+  pinForm.classList.add('visible');
+  window.setTimeout(() => pinFormInput.focus(), 0);
+}
+
+function closePinForm() {
+  state.pinFormPoint = null;
+  pinForm.classList.remove('visible');
+  pinFormInput.value = '';
+  pinFormHint.classList.remove('visible');
+  pinFormHint.textContent = '';
+}
+
+async function savePinForm() {
+  if (!state.design || !state.pinFormPoint) return;
+  const text = pinFormInput.value.trim();
+  if (!text) {
+    pinFormInput.focus();
+    return;
+  }
+  const designName = state.design;
+  const point = state.pinFormPoint.slice();
+  btnPinSave.disabled = true;
+  try {
+    if (state.readonly) {
+      const list = localNotesByDesign.get(designName) || [];
+      const note = {
+        id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        point,
+        text,
+        author: 'user',
+        created: new Date().toISOString(),
+        unsaved: true
+      };
+      list.push(note);
+      localNotesByDesign.set(designName, list);
+      if (state.design === designName) {
+        state.notes = [...(Array.isArray(state.notes) ? state.notes : []), note];
+        state.selectedNoteId = note.id;
+        afterNotesChanged();
+      }
+    } else {
+      const result = await api('notes-add', {
+        name: designName,
+        point,
+        text,
+        author: 'user'
+      });
+      if (state.design !== designName) return;
+      state.notes = Array.isArray(result.notes)
+        ? result.notes
+        : result.note
+          ? [...(state.notes || []), result.note]
+          : state.notes || [];
+      state.selectedNoteId = result.note && result.note.id ? result.note.id : null;
+      afterNotesChanged();
+    }
+    closePinForm();
+  } catch (err) {
+    showBanner(friendlyError(err));
+  } finally {
+    btnPinSave.disabled = false;
+  }
+}
+
+async function deleteNote(noteId) {
+  if (!state.design || !noteId) return;
+  const designName = state.design;
+  if (state.readonly) {
+    const list = (localNotesByDesign.get(designName) || []).filter(
+      note => note && note.id !== noteId
+    );
+    if (list.length > 0) localNotesByDesign.set(designName, list);
+    else localNotesByDesign.delete(designName);
+    state.notes = (state.notes || []).filter(note => note && note.id !== noteId);
+    if (state.selectedNoteId === noteId) state.selectedNoteId = null;
+    afterNotesChanged();
+    return;
+  }
+  try {
+    const result = await api('notes-delete', { name: designName, noteId });
+    if (state.design !== designName) return;
+    state.notes = Array.isArray(result.notes)
+      ? result.notes
+      : (state.notes || []).filter(note => note && note.id !== noteId);
+    if (state.selectedNoteId === noteId) state.selectedNoteId = null;
+    afterNotesChanged();
+  } catch (err) {
+    showBanner(friendlyError(err));
+  }
+}
+
+function changedParamEntries() {
+  const entries = [];
+  for (const param of state.params) {
+    const name = param.name;
+    if (!valuesEqual(state.values[name], state.savedValues[name])) {
+      entries.push({ name, value: state.values[name], saved: state.savedValues[name] });
+    }
+  }
+  return entries;
+}
+
+function getSelectedNote() {
+  if (!state.selectedNoteId) return null;
+  return (state.notes || []).find(note => note && note.id === state.selectedNoteId) || null;
+}
+
+function formatAskValue(value) {
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (value === undefined || value === null) return '—';
+  return String(value);
+}
+
+function formatStandaloneAskBlock(payload) {
+  const lines = ['[3D model tweak request]'];
+  const changed =
+    payload.params && Array.isArray(payload.params.changed) ? payload.params.changed : [];
+  let designLine = `design: ${payload.design || 'unknown'}`;
+  if (changed.length > 0) {
+    const parts = changed.map(
+      entry => `${entry.name}=${formatAskValue(entry.value)} (was ${formatAskValue(entry.saved)})`
+    );
+    designLine += ` · params: ${parts.join(', ')}`;
+  }
+  lines.push(designLine);
+  const notes =
+    payload.note && typeof payload.note === 'object'
+      ? [payload.note]
+      : Array.isArray(payload.notes)
+        ? payload.notes
+        : [];
+  for (const note of notes) {
+    if (!note || !Array.isArray(note.point) || note.point.length !== 3) continue;
+    const coords = note.point
+      .map(value => {
+        const number = Number(value);
+        return Number.isFinite(number) ? number.toFixed(1) : '0.0';
+      })
+      .join(', ');
+    const text =
+      typeof note.text === 'string'
+        ? note.text.replace(/\s+/g, ' ').replace(/"/g, '\\"')
+        : '';
+    lines.push(`note at point (${coords}): "${text}"`);
+  }
+  return lines.join('\n');
+}
+
+async function handleAskHermes() {
+  if (!state.design) return;
+  const payload = {
+    source: 'bambu-viewer',
+    type: 'ask',
+    design: state.design,
+    readonly: state.readonly,
+    params: {
+      changed: changedParamEntries(),
+      current: cloneValues(state.values),
+      saved: cloneValues(state.savedValues)
+    },
+    note: getSelectedNote(),
+    notes: Array.isArray(state.notes) ? state.notes : []
+  };
+  if (EMBEDDED) {
+    window.parent.postMessage(payload, '*');
+    return;
+  }
+  const block = formatStandaloneAskBlock(payload);
+  let copied = false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(block);
+      copied = true;
+    }
+  } catch (_err) {
+    copied = false;
+  }
+  askReadoutText.textContent = copied ? `${block}\n\n(copied to clipboard)` : block;
+  askReadout.classList.add('visible');
+}
+
 // ── Render, save, source actions ────────────────────────────────────────────
 
 async function runPreview(params, designName, generation) {
@@ -1465,6 +2066,11 @@ async function loadDesign(name, { autoFrame = true } = {}) {
   }
   const switching = state.design !== name;
   state.design = name;
+  if (switching) {
+    state.notes = [];
+    state.selectedNoteId = null;
+    afterNotesChanged();
+  }
   renderGeneration += 1;
   queuedPreviewParams = null;
   if (autoApplyTimer) {
@@ -1475,15 +2081,18 @@ async function loadDesign(name, { autoFrame = true } = {}) {
   showLoading('Loading…');
   showBanner('');
   setSourceStatus('');
+  closePinForm();
   emitStatus('loading', { design: name });
   emptyHint.classList.remove('visible');
 
   const results = await Promise.allSettled([
     api('design-source', { name }),
-    api('model', { name, autoRender: true })
+    api('model', { name, autoRender: true }),
+    api('notes-list', { name })
   ]);
   const sourceResult = results[0];
   const modelResult = results[1];
+  const notesResult = results[2];
 
   if (state.design !== name) return;
 
@@ -1530,6 +2139,62 @@ async function loadDesign(name, { autoFrame = true } = {}) {
     emitStatus('error', { design: name, message });
   }
 
+  let noteValues = [];
+  if (notesResult.status === 'fulfilled') {
+    const notePayload =
+      notesResult.value && typeof notesResult.value === 'object' ? notesResult.value : {};
+    noteValues = Array.isArray(notePayload.notes) ? notePayload.notes.slice() : [];
+    const notesReadonly =
+      typeof notePayload.readonly === 'boolean' ? notePayload.readonly : state.readonly;
+    const localNotes = localNotesByDesign.get(name) || [];
+    if (notesReadonly) {
+      state.notes = [...noteValues, ...localNotes];
+    } else if (localNotes.length > 0) {
+      const remainingLocal = [];
+      for (const localNote of localNotes) {
+        if (
+          !localNote ||
+          !Array.isArray(localNote.point) ||
+          localNote.point.length !== 3 ||
+          typeof localNote.text !== 'string'
+        ) {
+          continue;
+        }
+        try {
+          const added = await api('notes-add', {
+            name,
+            point: localNote.point,
+            text: localNote.text,
+            author: typeof localNote.author === 'string' ? localNote.author : 'user'
+          });
+          if (state.design !== name) return;
+          if (added && Array.isArray(added.notes)) noteValues = added.notes;
+        } catch (_err) {
+          remainingLocal.push(localNote);
+        }
+      }
+      if (remainingLocal.length > 0) localNotesByDesign.set(name, remainingLocal);
+      else localNotesByDesign.delete(name);
+      state.notes =
+        remainingLocal.length > 0
+          ? [...noteValues, ...remainingLocal.map(note => ({ ...note, unsaved: true }))]
+          : noteValues;
+    } else {
+      state.notes = noteValues;
+    }
+  } else {
+    const localNotes = localNotesByDesign.get(name) || [];
+    state.notes = state.readonly ? [...localNotes] : [];
+  }
+  if (state.design !== name) return;
+  if (
+    state.selectedNoteId &&
+    !state.notes.some(note => note && note.id === state.selectedNoteId)
+  ) {
+    state.selectedNoteId = null;
+  }
+  afterNotesChanged();
+
   if (sourceResult.status === 'rejected' && modelResult.status !== 'fulfilled') {
     const srcErr = sourceResult.reason || {};
     if (srcErr.message && !modelResult.reason?.message) {
@@ -1568,10 +2233,15 @@ function handleHostMessage(data) {
   }
   if (data.type === 'design') {
     if (data.design) {
+      if (data.compact === true) setParamPanelOpen(false);
       loadDesign(data.design, { autoFrame: true });
     } else {
       state.design = null;
+      state.notes = [];
+      state.selectedNoteId = null;
+      afterNotesChanged();
       setDesignLabel();
+      updateActionButtons();
       emptyHint.textContent = 'No designs available.';
       emptyHint.classList.add('visible');
     }
@@ -1594,6 +2264,36 @@ window.addEventListener('message', (event) => {
 const resizeObserver = new ResizeObserver(() => resize());
 resizeObserver.observe(viewport);
 
+function updatePinBadgePositions() {
+  if (pinBadges.length === 0) return;
+  const visiblePane = !sourcePane.classList.contains('visible');
+  if (!visiblePane) {
+    for (const entry of pinBadges) entry.el.classList.add('hidden');
+    return;
+  }
+  const width = Math.max(1, viewport.clientWidth);
+  const height = Math.max(1, viewport.clientHeight);
+  camera.getWorldDirection(pinCamDir);
+  for (const entry of pinBadges) {
+    pinTempVec.copy(entry.world).sub(camera.position);
+    const inFront = pinTempVec.dot(pinCamDir) > 0;
+    pinTempVec.copy(entry.world).project(camera);
+    const visible =
+      inFront &&
+      pinTempVec.z >= -1 &&
+      pinTempVec.z <= 1 &&
+      Math.abs(pinTempVec.x) <= 1.05 &&
+      Math.abs(pinTempVec.y) <= 1.05;
+    if (!visible) {
+      entry.el.classList.add('hidden');
+      continue;
+    }
+    entry.el.classList.remove('hidden');
+    entry.el.style.left = `${(pinTempVec.x * 0.5 + 0.5) * width}px`;
+    entry.el.style.top = `${(-pinTempVec.y * 0.5 + 0.5) * height}px`;
+  }
+}
+
 const clock = new THREE.Clock();
 function animate() {
   const delta = Math.min(clock.getDelta(), 0.05);
@@ -1603,8 +2303,61 @@ function animate() {
   }
   controls.update();
   renderer.render(scene, camera);
+  updatePinBadgePositions();
   requestAnimationFrame(animate);
 }
+
+renderer.domElement.addEventListener('pointerdown', event => {
+  if (event.button !== 0) {
+    pointerDownInfo = null;
+    return;
+  }
+  pointerDownInfo = {
+    x: event.clientX,
+    y: event.clientY,
+    shiftKey: Boolean(event.shiftKey)
+  };
+});
+
+renderer.domElement.addEventListener('pointerup', event => {
+  if (!pointerDownInfo || event.button !== 0) {
+    pointerDownInfo = null;
+    return;
+  }
+  const wasShift = pointerDownInfo.shiftKey || Boolean(event.shiftKey);
+  const distance = Math.hypot(event.clientX - pointerDownInfo.x, event.clientY - pointerDownInfo.y);
+  pointerDownInfo = null;
+  if (distance > 5) return;
+  if (!state.pinMode && !wasShift) return;
+  if (!state.design || !modelMesh || !modelGroup.visible) return;
+  const rect = renderer.domElement.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  pointerNdc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+  pointerNdc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointerNdc, camera);
+  const hits = raycaster.intersectObject(modelMesh, false);
+  if (hits.length === 0) return;
+  openPinForm(worldPointToModel(hits[0].point));
+});
+
+btnPin.addEventListener('click', () => {
+  state.pinMode = !state.pinMode;
+  btnPin.classList.toggle('active', state.pinMode);
+});
+btnPinSave.addEventListener('click', () => savePinForm());
+btnPinCancel.addEventListener('click', () => closePinForm());
+pinFormInput.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    closePinForm();
+    return;
+  }
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    savePinForm();
+  }
+});
+btnAskHermes.addEventListener('click', () => handleAskHermes());
+btnAskReadoutClose.addEventListener('click', () => askReadout.classList.remove('visible'));
 
 btnFit.addEventListener('click', () => fitView());
 renderer.domElement.addEventListener('dblclick', () => fitView());
@@ -1639,6 +2392,7 @@ async function boot() {
     return;
   }
   const params = new URLSearchParams(window.location.search);
+  if (params.get('compact') === '1') setParamPanelOpen(false);
   let design = params.get('design');
   if (!design) {
     try {

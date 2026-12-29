@@ -553,3 +553,121 @@ def test_auto_render_creates_preview_for_scad_only_design(client, workspace_env,
     resp = client.get("/api/plugins/bambu-lab/model/auto?format=json&auto_render=1")
     assert resp.status_code == 503
     assert resp.json()["error"] == "openscad_not_found"
+
+
+# ── M3: pin notes endpoints ─────────────────────────────────────────────────
+
+
+def test_notes_routes_crud_validation_and_traversal(client, workspace_env):
+    resp = client.get("/api/plugins/bambu-lab/notes/test-cube")
+    assert resp.status_code == 200
+    assert resp.json() == {"ok": True, "design": "test-cube", "readonly": True, "notes": []}
+
+    resp = client.post(
+        "/api/plugins/bambu-lab/notes/test-cube",
+        json={"point": [0, 0, 0], "text": "hi"},
+    )
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "readonly_design"
+
+    resp = client.delete("/api/plugins/bambu-lab/notes/test-cube/abc123")
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "readonly_design"
+
+    assert client.post("/api/plugins/bambu-lab/examples/test-cube/copy").status_code == 200
+    resp = client.get("/api/plugins/bambu-lab/notes/test-cube")
+    assert resp.status_code == 200
+    assert resp.json()["readonly"] is False
+    assert resp.json()["notes"] == []
+
+    resp = client.post(
+        "/api/plugins/bambu-lab/notes/test-cube",
+        json={"point": [12.3456, -3.1, 8], "text": "  edge digs  ", "author": "fares"},
+    )
+    assert resp.status_code == 201
+    data = resp.json()
+    assert data["ok"] is True
+    assert data["design"] == "test-cube"
+    note = data["note"]
+    assert note["point"] == [12.346, -3.1, 8.0]
+    assert note["text"] == "edge digs"
+    assert note["author"] == "fares"
+    assert data["notes"] == [note]
+    assert (workspace_env / "test-cube" / "notes.json").is_file()
+
+    resp = client.get("/api/plugins/bambu-lab/notes/test-cube")
+    assert resp.status_code == 200
+    assert resp.json()["notes"] == [note]
+
+    for body in (
+        {"point": [1, 2], "text": "x"},
+        {"point": [1, True, 3], "text": "x"},
+        {"point": [1, "2", 3], "text": "x"},
+        {"point": [1, 2, 3], "text": "   "},
+        {"point": [1, 2, 3], "text": "x" * 2001},
+    ):
+        resp = client.post("/api/plugins/bambu-lab/notes/test-cube", json=body)
+        assert resp.status_code == 400
+        assert resp.json()["ok"] is False
+    resp = client.post("/api/plugins/bambu-lab/notes/test-cube", json=["not", "object"])
+    assert resp.status_code == 400
+
+    resp = client.delete("/api/plugins/bambu-lab/notes/test-cube/bad%20id")
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "invalid_note_id"
+
+    resp = client.delete(f"/api/plugins/bambu-lab/notes/test-cube/{note['id']}")
+    assert resp.status_code == 200
+    assert resp.json()["deleted"] == note["id"]
+    assert resp.json()["notes"] == []
+    resp = client.delete(f"/api/plugins/bambu-lab/notes/test-cube/{note['id']}")
+    assert resp.status_code == 404
+    assert resp.json()["error"] == "note_not_found"
+
+    for method, path in (
+        ("get", "/api/plugins/bambu-lab/notes/bad..name"),
+        ("get", "/api/plugins/bambu-lab/notes/nested/extra/path"),
+        ("post", "/api/plugins/bambu-lab/notes/nested/extra/path"),
+        ("delete", "/api/plugins/bambu-lab/notes/nested/extra/path"),
+    ):
+        resp = getattr(client, method)(path)
+        assert resp.status_code == 400, (method, path)
+        assert resp.json()["ok"] is False
+        assert resp.json()["error"] == "invalid_name"
+    resp = client.delete("/api/plugins/bambu-lab/notes/bad..name/abc123")
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "invalid_name"
+    resp = client.get("/api/plugins/bambu-lab/notes/missing")
+    assert resp.status_code == 404
+    assert resp.json()["error"] == "design_not_found"
+
+    (workspace_env / "test-cube" / "notes.json").write_text("{broken", encoding="utf-8")
+    resp = client.get("/api/plugins/bambu-lab/notes/test-cube")
+    assert resp.status_code == 422
+    assert resp.json()["ok"] is False
+    assert resp.json()["error"] == "invalid_notes"
+
+
+def test_notes_survive_render_and_save(client, workspace_env, tmp_path, monkeypatch):
+    script = write_fake_openscad(tmp_path, "ok")
+    monkeypatch.setenv("OPENSCAD_PATH", str(script))
+    assert client.post("/api/plugins/bambu-lab/examples/test-cube/copy").status_code == 200
+    add = client.post(
+        "/api/plugins/bambu-lab/notes/test-cube",
+        json={"point": [1, 2, 3], "text": "persist"},
+    )
+    assert add.status_code == 201
+    note = add.json()["note"]
+    render = client.post(
+        "/api/plugins/bambu-lab/render",
+        json={"design": "test-cube", "params": {"width": 32}},
+    )
+    assert render.status_code == 200
+    save = client.post(
+        "/api/plugins/bambu-lab/save",
+        json={"design": "test-cube", "params": {"width": 28}},
+    )
+    assert save.status_code == 200
+    notes = client.get("/api/plugins/bambu-lab/notes/test-cube").json()
+    assert notes["readonly"] is False
+    assert notes["notes"] == [note]

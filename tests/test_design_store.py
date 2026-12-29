@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import base64
 import importlib.util
+import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -545,3 +547,153 @@ def test_rewrite_preserves_crlf_and_save_live_local_openscad(ds, workspace_env, 
     parsed = {p["name"]: p for p in saved_source["params"]}
     assert parsed["width"]["value"] == 42
     assert parsed["height"]["value"] == 22
+
+
+# ── M3: pin notes ───────────────────────────────────────────────────────────
+
+
+def test_notes_bundled_readonly_and_workspace_crud(ds, workspace_env):
+    bundled = ds.get_notes("test-cube")
+    assert bundled == {"ok": True, "design": "test-cube", "readonly": True, "notes": []}
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.add_note("test-cube", {"point": [0, 0, 0], "text": "hi"})
+    assert excinfo.value.status == 400
+    assert excinfo.value.code == "readonly_design"
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.delete_note("test-cube", "abc123")
+    assert excinfo.value.status == 400
+    assert excinfo.value.code == "readonly_design"
+
+    write_design(workspace_env, "part")
+    empty = ds.get_notes("part")
+    assert empty == {"ok": True, "design": "part", "readonly": False, "notes": []}
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.get_notes("missing-design")
+    assert excinfo.value.status == 404
+    assert excinfo.value.code == "design_not_found"
+
+    added = ds.add_note(
+        "part",
+        {"point": [1.23456, -2.5, 3], "text": "  edge digs into basket  "},
+    )
+    assert added["ok"] is True
+    assert added["design"] == "part"
+    note = added["note"]
+    assert re.fullmatch(r"[0-9a-f]{12}", note["id"])
+    assert note["point"] == [1.235, -2.5, 3.0]
+    assert note["text"] == "edge digs into basket"
+    assert note["author"] == "user"
+    assert note["created"].endswith("Z")
+    assert added["notes"] == [note]
+
+    notes_file = workspace_env / "part" / "notes.json"
+    assert notes_file.is_file()
+    assert json.loads(notes_file.read_text(encoding="utf-8")) == [note]
+
+    second = ds.add_note("part", {"point": [0, 0.5, 2], "text": "second", "author": "fares"})
+    assert second["note"]["author"] == "fares"
+    assert len(second["notes"]) == 2
+    assert ds.get_notes("part")["notes"] == second["notes"]
+
+    deleted = ds.delete_note("part", note["id"])
+    assert deleted["ok"] is True
+    assert deleted["deleted"] == note["id"]
+    assert [item["id"] for item in deleted["notes"]] == [second["note"]["id"]]
+    assert ds.get_notes("part")["notes"] == deleted["notes"]
+
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.delete_note("part", note["id"])
+    assert excinfo.value.status == 404
+    assert excinfo.value.code == "note_not_found"
+
+
+def test_notes_validation_and_corrupt_file(ds, workspace_env):
+    write_design(workspace_env, "part")
+    bad_points = [
+        [1, 2],
+        [1, 2, 3, 4],
+        [1, True, 3],
+        [1, float("nan"), 3],
+        [1, float("inf"), 3],
+        [1, float("-inf"), 3],
+        "1,2,3",
+        {"x": 1, "y": 2, "z": 3},
+        [1, "2", 3],
+    ]
+    for point in bad_points:
+        with pytest.raises(ds.DesignStoreError) as excinfo:
+            ds.add_note("part", {"point": point, "text": "ok"})
+        assert excinfo.value.status == 400
+        assert excinfo.value.code == "invalid_note"
+
+    for payload in (
+        None,
+        [],
+        {"point": [1, 2, 3], "text": ""},
+        {"point": [1, 2, 3], "text": "   "},
+        {"point": [1, 2, 3], "text": 42},
+        {"point": [1, 2, 3], "text": "x" * 2001},
+        {"point": [1, 2, 3], "text": "ok", "author": 7},
+        {"point": [1, 2, 3], "text": "ok", "author": "a" * 65},
+    ):
+        with pytest.raises(ds.DesignStoreError) as excinfo:
+            ds.add_note("part", payload)
+        assert excinfo.value.status == 400
+        assert excinfo.value.code == "invalid_note"
+
+    for note_id in ("", "../x", "a/b", "bad id", "a" * 65, "x.y"):
+        with pytest.raises(ds.DesignStoreError) as excinfo:
+            ds.delete_note("part", note_id)
+        assert excinfo.value.status == 400
+        assert excinfo.value.code == "invalid_note_id"
+
+    notes_file = workspace_env / "part" / "notes.json"
+    notes_file.write_text("", encoding="utf-8")
+    assert ds.get_notes("part")["notes"] == []
+    notes_file.write_text("   \n", encoding="utf-8")
+    assert ds.get_notes("part")["notes"] == []
+    notes_file.write_text("{not json", encoding="utf-8")
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.get_notes("part")
+    assert excinfo.value.status == 422
+    assert excinfo.value.code == "invalid_notes"
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.add_note("part", {"point": [0, 0, 0], "text": "ok"})
+    assert excinfo.value.status == 422
+    notes_file.write_text('{"not": "a list"}', encoding="utf-8")
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.get_notes("part")
+    assert excinfo.value.status == 422
+
+
+def test_notes_survive_render_preview_and_save(ds, workspace_env, tmp_path, monkeypatch):
+    write_design(
+        workspace_env,
+        "part",
+        scad="width = 10;\ncube(width);\n",
+        stl_bytes=(ROOT / "examples" / "test-cube.stl").read_bytes(),
+    )
+    added = ds.add_note("part", {"point": [5.5, -2.25, 1], "text": "keep me"})
+    note = added["note"]
+    script = write_fake_openscad(tmp_path, "ok")
+    monkeypatch.setenv("OPENSCAD_PATH", str(script))
+    preview = ds.render_preview("part", {"width": 20})
+    assert preview["ok"] is True
+    assert ds.get_notes("part")["notes"] == [note]
+    saved = ds.save_design("part", {"width": 12})
+    assert saved["ok"] is True
+    assert ds.get_notes("part")["notes"] == [note]
+    assert (
+        json.loads((workspace_env / "part" / "notes.json").read_text(encoding="utf-8")) == [note]
+    )
+
+
+def test_notes_path_escape_rejected(ds, workspace_env, tmp_path):
+    design_dir = write_design(workspace_env, "part")
+    outside = tmp_path / "outside-notes.json"
+    outside.write_text("[]", encoding="utf-8")
+    (design_dir / "notes.json").symlink_to(outside)
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.get_notes("part")
+    assert excinfo.value.status == 400
+    assert excinfo.value.code == "invalid_name"

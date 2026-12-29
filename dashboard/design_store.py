@@ -11,6 +11,7 @@ import base64
 import hashlib
 import importlib
 import importlib.util
+import json
 import math
 import os
 import re
@@ -23,6 +24,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import datetime, timezone
 from email.utils import formatdate
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
@@ -33,8 +35,11 @@ DEFAULT_RENDER_TIMEOUT = 60.0
 
 DESIGN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 PARAM_KEY_RE = re.compile(r"^\$?[A-Za-z_][A-Za-z0-9_]*$")
+NOTE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 TOKEN_RE = re.compile(r"^[0-9a-f]{32}$")
 BUNDLED_EXAMPLES = ("test-cube",)
+MAX_NOTE_TEXT_CHARS = 2000
+MAX_NOTE_AUTHOR_CHARS = 64
 
 _EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "examples"
 _HERE = Path(__file__).resolve().parent
@@ -1139,3 +1144,191 @@ def save_source(name: str, scad: Any) -> Dict[str, Any]:
             raise
         meta = model_meta(name)
         return _save_response(name, scad, data, metrics, render_info, meta)
+
+
+# ── Pin notes ───────────────────────────────────────────────────────────────
+
+
+def _utc_now_iso() -> str:
+    return (
+        datetime.now(timezone.utc)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z")
+    )
+
+
+def _notes_path(ctx: Dict[str, Any]) -> Path:
+    design_dir = ctx["design_dir"]
+    if design_dir is None:
+        raise DesignStoreError(404, "design_not_found", "Design notes path is unavailable.")
+    root = ctx["root"]
+    return _ensure_within(design_dir / "notes.json", root)
+
+
+def _read_notes_file(path: Path) -> List[Any]:
+    if not path.exists():
+        return []
+    if not path.is_file():
+        raise DesignStoreError(422, "invalid_notes", "The design's notes.json is not a file.")
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise DesignStoreError(
+            500, "notes_unreadable", f"Unable to read notes.json: {exc.strerror or exc}"
+        )
+    except UnicodeDecodeError:
+        raise DesignStoreError(
+            422, "invalid_notes", "The design's notes.json could not be decoded."
+        )
+    if not raw.strip():
+        return []
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        raise DesignStoreError(
+            422, "invalid_notes", "The design's notes.json could not be parsed."
+        )
+    if not isinstance(data, list):
+        raise DesignStoreError(
+            422, "invalid_notes", "The design's notes.json must contain a JSON array."
+        )
+    return data
+
+
+def _write_notes_file(path: Path, notes: List[Any]) -> None:
+    try:
+        serialized = json.dumps(notes, ensure_ascii=False, indent=2) + "\n"
+        _atomic_write_text(path, serialized)
+    except OSError as exc:
+        raise DesignStoreError(
+            500,
+            "notes_write_failed",
+            f"Unable to write notes.json: {exc.strerror or exc}",
+        )
+
+
+def _validate_note_point(point: Any) -> List[float]:
+    if not isinstance(point, (list, tuple)) or len(point) != 3:
+        raise DesignStoreError(
+            400, "invalid_note", "Note point must be a list of three finite numbers."
+        )
+    cleaned: List[float] = []
+    for value in point:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise DesignStoreError(
+                400, "invalid_note", "Note point values must be finite numbers."
+            )
+        number = float(value)
+        if not math.isfinite(number):
+            raise DesignStoreError(
+                400, "invalid_note", "Note point values must be finite numbers."
+            )
+        cleaned.append(round(number, 3))
+    return cleaned
+
+
+def _validate_note_text(text: Any) -> str:
+    if not isinstance(text, str):
+        raise DesignStoreError(400, "invalid_note", "Note text must be a string.")
+    cleaned = text.strip()
+    if not cleaned:
+        raise DesignStoreError(400, "invalid_note", "Note text must not be empty.")
+    if len(cleaned) > MAX_NOTE_TEXT_CHARS:
+        raise DesignStoreError(
+            400,
+            "invalid_note",
+            f"Note text must be at most {MAX_NOTE_TEXT_CHARS} characters.",
+        )
+    return cleaned
+
+
+def _validate_note_author(author: Any) -> str:
+    if author is None:
+        return "user"
+    if not isinstance(author, str):
+        raise DesignStoreError(400, "invalid_note", "Note author must be a string.")
+    cleaned = author.strip()
+    if not cleaned:
+        return "user"
+    if len(cleaned) > MAX_NOTE_AUTHOR_CHARS:
+        raise DesignStoreError(
+            400,
+            "invalid_note",
+            f"Note author must be at most {MAX_NOTE_AUTHOR_CHARS} characters.",
+        )
+    return cleaned
+
+
+def _validate_note_id(note_id: Any) -> str:
+    if not isinstance(note_id, str) or not NOTE_ID_RE.fullmatch(note_id):
+        raise DesignStoreError(400, "invalid_note_id", "Invalid note id.")
+    return note_id
+
+
+def get_notes(name: str) -> Dict[str, Any]:
+    validate_design_name(name)
+    ctx = _design_context(name)
+    if ctx["readonly"]:
+        return {"ok": True, "design": name, "readonly": True, "notes": []}
+    path = _notes_path(ctx)
+    lock = _design_lock(name, ctx["root"])
+    with lock:
+        notes = _read_notes_file(path)
+    return {"ok": True, "design": name, "readonly": False, "notes": notes}
+
+
+def add_note(name: str, payload: Any) -> Dict[str, Any]:
+    validate_design_name(name)
+    ctx = _design_context(name)
+    if ctx["readonly"]:
+        raise DesignStoreError(
+            400,
+            "readonly_design",
+            "Bundled examples are read-only — copy the design into your workspace first.",
+        )
+    if not isinstance(payload, dict):
+        raise DesignStoreError(400, "invalid_note", "A JSON object body is required for a note.")
+    point = _validate_note_point(payload.get("point"))
+    text = _validate_note_text(payload.get("text"))
+    author = _validate_note_author(payload.get("author"))
+    path = _notes_path(ctx)
+    lock = _design_lock(name, ctx["root"])
+    with lock:
+        notes = _read_notes_file(path)
+        note = {
+            "id": secrets.token_hex(6),
+            "point": point,
+            "text": text,
+            "author": author,
+            "created": _utc_now_iso(),
+        }
+        notes.append(note)
+        _write_notes_file(path, notes)
+    return {"ok": True, "design": name, "note": note, "notes": notes}
+
+
+def delete_note(name: str, note_id: Any) -> Dict[str, Any]:
+    validate_design_name(name)
+    ctx = _design_context(name)
+    cleaned_id = _validate_note_id(note_id)
+    if ctx["readonly"]:
+        raise DesignStoreError(
+            400,
+            "readonly_design",
+            "Bundled examples are read-only — copy the design into your workspace first.",
+        )
+    path = _notes_path(ctx)
+    lock = _design_lock(name, ctx["root"])
+    with lock:
+        notes = _read_notes_file(path)
+        remaining = [
+            item
+            for item in notes
+            if not (isinstance(item, dict) and item.get("id") == cleaned_id)
+        ]
+        if len(remaining) == len(notes):
+            raise DesignStoreError(
+                404, "note_not_found", f"Note '{cleaned_id}' was not found."
+            )
+        _write_notes_file(path, remaining)
+    return {"ok": True, "design": name, "deleted": cleaned_id, "notes": remaining}
