@@ -1,0 +1,34 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "bambu": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "bambu-printer-mcp@latest"
+      ],
+      "env": {
+        "PRINTER_HOST": "${BAMBU_HOST}",
+        "BAMBU_SERIAL": "${BAMBU_SERIAL}",
+        "BAMBU_TOKEN": "${BAMBU_ACCESS_CODE}",
+        "BAMBU_MODEL": "${BAMBU_MODEL}",
+        "SLICER_PATH": "${BAMBU_STUDIO_PATH}",
+        "BAMBU_PROFILES_ROOT": "${BAMBU_PROFILES_ROOT}"
+      }
+    },
+    "openscad": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "openscad-mcp-v2@latest"
+      ],
+      "env": {
+        "OPENSCAD_PATH": "${OPENSCAD_PATH}",
+        "OPENSCAD_MCP_PRINTERS": "${OPENSCAD_MCP_PRINTERS}",
+        "OPENSCAD_MCP_WORKSPACE": "${OPENSCAD_MCP_WORKSPACE}"
+      }
+    }
+  }
+}

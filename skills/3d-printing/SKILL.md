@@ -1,0 +1,108 @@
+---
+name: 3d-printing
+description: "Use when 3D-printing on a Bambu Lab: idea to part."
+version: 0.1.0
+license: MIT
+---
+
+# Bambu Lab 3D printing — idea → model → printed part
+
+## When to use
+
+The user wants to print something on a Bambu Lab printer (A1, A1 mini, P1S, X1C, …):
+a functional part from a description ("a bracket for …", "a 54 mm dosing funnel"), a fix of
+an existing model (scale/orient/repair), a status check, camera look, or a parameter tweak.
+Covers the whole loop: **idea → OpenSCAD (MCP) → STL → slice → print → watch**.
+
+## The toolchain this plugin gives you
+
+| server | package | tools (after `mcp.reload`) |
+|---|---|---|
+| `bambu` | `bambu-printer-mcp` (npm) | `mcp__bambu__get_printer_status`, `camera_snapshot`, `set_light`, `list_printer_files`, `get_printer_filaments`, `print_3mf`, `start_print`, `set_temperature`, `set_fan_speed`, `pause_print`, `inspect_print_file`, STL ops (`scale_stl`, `rotate_stl`, `lay_flat`, `center_model`, `extend_stl_base`, `get_stl_info`), `slice_stl`, `slice_with_template`, `counterpart_setup_fields`, … |
+| `openscad` | `openscad-mcp-v2` (npm + OpenSCAD binary) | `mcp__openscad__check_setup`, `create_design`, `update_design`, `set_parameters`, `render_views`, `analyze_design`, `measure_design`, `export_design`, `list_designs`, `get_design`, … |
+
+Tools are usually hidden behind Hermes' tool-search deferral — find them with
+`tool_search` ("bambu status", "openscad design") and call them via `tool_call`.
+
+Prerequisites and credentials live in the environment (`~/.hermes/.env`), never in
+`mcp.json`: `BAMBU_HOST`, `BAMBU_SERIAL`, `BAMBU_ACCESS_CODE`, `BAMBU_MODEL`, and
+optionally `BAMBU_STUDIO_PATH`, `OPENSCAD_PATH`, `OPENSCAD_MCP_WORKSPACE`,
+`OPENSCAD_MCP_PRINTERS`. **Walk the user through `references/setup.md` if anything
+is missing — including the printer-side LAN-only mode switch — before guessing.**
+
+## The loop
+
+1. **Status first.** `mcp__bambu__get_printer_status` → state (IDLE/RUNNING), temps,
+   firmware, job filename, layer, remaining time, `hms` errors. `camera_snapshot`
+   gives a JPEG (takes the light on/off into account — `mcp__bambu__set_light`
+   `chamber_light` `on` if the frame is black). If the printer is unreachable, go to
+   `references/setup.md` → Troubleshooting.
+2. **Model (default lane: parametric OpenSCAD).**
+   - `mcp__openscad__create_design(name, code, views=[...])` → validates, reports
+     syntax errors with line numbers, renders preview PNGs you can view.
+   - Iterate with `update_design` / `set_parameters` (keep tunables as top-of-file
+     variables so "make it 2 mm taller" is one number).
+   - `analyze_design` → closed solid? volume, bbox, sits on z=0, fits the printer
+     profile (set `OPENSCAD_MCP_PRINTERS`). `measure_design` for critical dims.
+   - `export_design(format="stl")` for single-colour parts (see gotcha below);
+     `format="3mf", parts=true` only for multi-part assemblies.
+   - Organic shapes (figurines, sculptures) are NOT OpenSCAD territory; say so and
+     point to image-to-3D services instead of burning time.
+3. **Deliver the file to the slicer.** Print the export path + key dimensions. If
+   Hermes and the user share a filesystem (Hermes Desktop on the same PC), the file
+   is right there. If Hermes is remote (VPS), serve it: `tailscale serve --set-path
+   /parts <dir>` (tailnet-only, read-only) or `tailscale file cp`. The user opens it
+   in Bambu Studio.
+4. **Slice.**
+   - If a Bambu Studio CLI is installed where the MCP server runs (Desktop-on-the-same-PC
+     setups): the MCP's `slice_stl` / `slice_with_template` work directly.
+   - Otherwise: the user slices in the Bambu Studio GUI (their profile, their click), or
+     you drive the **Bambu Studio CLI headless on the machine where Studio is installed**
+     — exact commands, profile paths, `result.json` fields and the Windows quoting
+     pitfall are in `references/slicing.md`.
+   - Read-back the slice: `result.json` (`error_string`, `total_predication`,
+     `filaments[].total_used_g`, `feature_type_times`) or `inspect_print_file`.
+5. **Print — only on explicit user go.** Never start, pause, stop, reheat or clear
+   alone unless the user just told you to. When they say go: `print_3mf` (needs the
+   sliced `.gcode.3mf` reachable from Hermes) or they press Print themselves. Then
+   `get_printer_status` + `camera_snapshot` to confirm it really started — a sent
+   MQTT command is not a changed printer state. Watch loop: status + camera every
+   few minutes, report progress/ETA/errors; first-layer check via camera early.
+6. **Tolerances.** After the first calibration print (20 mm cube + 5 mm hole), ask
+   for caliper numbers and reuse the measured offset (e.g. +0.15 mm holes) in later
+   designs. `xy_hole_compensation` / `xy_contour_compensation` in the slicer fix fit
+   without touching the mesh.
+
+## Editing an existing STL/3MF (downloaded from MakerWorld/Printables)
+
+- STL = frozen mesh: only transforms (`scale_stl`, `rotate_stl`, `lay_flat`,
+  `center_model`, `extend_stl_base`, repair) — `get_stl_info` first (dots per
+  bounding box, volume, watertight). True re-parametrisation only for parametric
+  sources (SCAD/STEP/OpenSCAD Customizer).
+- **A MakerWorld 3MF is a Bambu Studio project: it carries full slicer settings in
+  `Metadata/project_settings.config` (flat JSON, 500–650 keys) that you can edit —
+  BUT Studio resets every key that is not listed in `different_settings_to_system`
+  when it re-opens a project whose preset name matches a system preset.** Chasing
+  this cost a full evening once: read `references/slicing.md` → "Editing a 3MF"
+  before touching a downloaded project.
+
+## Hard rules
+
+- **No unsupervised print actions.** Start/pause/stop/temperature/fans only with the
+  user's go in this conversation. Reading status/camera/files is always fine.
+- **Secrets never in chat or `mcp.json`.** The access code goes in `~/.hermes/.env`
+  or the user's shell — have the user edit the file themselves if unsure.
+- **LAN-only, on purpose.** Prefer the LAN-only + Developer-Mode setup (no cloud).
+- **Say what is unverified.** CLI success ≠ GUI behaviour (they differ on preset
+  resets; see slicing.md). Ask for a screenshot when the GUI state matters.
+- **Bambu Studio does not run on small headless servers.** Don't install it on a
+  4 GB VPS; slice where the GPU/desktop is.
+
+## References
+
+- `references/setup.md` — printer prep (LAN-only + Developer Mode + access code),
+  network paths (same LAN vs. remote Hermes via Tailscale subnet router), env vars,
+  install/enable, verification checklist, troubleshooting.
+- `references/slicing.md` — Bambu Studio CLI recipe (Win/macOS/Linux), preset JSON
+  tweaks, `result.json` fields, editing a MakerWorld 3MF safely, XY compensation.
+- `references/mcp-tools.md` — the MCP tools worth knowing, with args.
