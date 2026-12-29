@@ -374,8 +374,75 @@ function useViewerBundle(ctx) {
   return useQuery({
     queryKey: [PLUGIN_ID, 'viewer-bundle'],
     queryFn: () => ctx.rest('/viewer-bundle', { timeoutMs: 20000 }),
-    staleTime: Infinity,
+    staleTime: 0,
+    refetchOnMount: 'always',
     retry: false
+  })
+}
+
+const VIEWER_PANE_ID = `${PLUGIN_ID}:viewer`
+
+function isViewerPaneVisible() {
+  try {
+    const visibilityAtom =
+      sdk.host && typeof sdk.host.paneVisibility === 'function'
+        ? sdk.host.paneVisibility(VIEWER_PANE_ID)
+        : null
+    return Boolean(visibilityAtom && typeof visibilityAtom.get === 'function' && visibilityAtom.get())
+  } catch (_err) {
+    return false
+  }
+}
+
+function reveal3DPane() {
+  try {
+    if (sdk.host && typeof sdk.host.undismissPane === 'function') {
+      sdk.host.undismissPane(VIEWER_PANE_ID)
+    }
+    if (sdk.host && typeof sdk.host.revealPane === 'function') {
+      sdk.host.revealPane(VIEWER_PANE_ID)
+    }
+  } catch (_err) {
+    // Feature-detected for older desktop builds.
+  }
+}
+
+function toggle3DPane(ctx) {
+  if (isViewerPaneVisible()) {
+    if (ctx && typeof ctx.runAction === 'function') {
+      ctx.runAction('view.toggleRightSidebar')
+    }
+    return
+  }
+  reveal3DPane()
+}
+
+function Toggle3DStatusButton({ ctx }) {
+  const visible = usePaneVisibility(VIEWER_PANE_ID)
+  const active = Boolean(visible)
+  return jsx('button', {
+    type: 'button',
+    onClick: () => toggle3DPane(ctx),
+    title: 'Toggle 3D Viewer (Ctrl+Alt+D)',
+    'aria-pressed': active,
+    style: {
+      border: active
+        ? '1px solid var(--ui-accent, var(--dt-primary, var(--accent, Highlight)))'
+        : '1px solid transparent',
+      borderRadius: '4px',
+      padding: '0 6px',
+      height: '18px',
+      lineHeight: '16px',
+      fontSize: '11px',
+      fontWeight: active ? 600 : 500,
+      color: active
+        ? 'var(--ui-accent, var(--dt-primary, var(--accent, Highlight)))'
+        : 'var(--ui-text-secondary, var(--dt-muted-foreground, var(--muted-foreground, GrayText)))',
+      background: 'transparent',
+      cursor: 'pointer',
+      whiteSpace: 'nowrap'
+    },
+    children: '3D'
   })
 }
 
@@ -678,11 +745,12 @@ function ViewerBridge({
   useEffect(() => {
     if (lastReloadSignalRef.current === reloadSignal) return
     lastReloadSignalRef.current = reloadSignal
+    bundleQuery.refetch()
     const name = designRef.current
     if (!name) return
     seedBaseline(name)
     postToFrame({ source: 'bambu-host', type: 'reload', design: name })
-  }, [postToFrame, reloadSignal, seedBaseline])
+  }, [bundleQuery.refetch, postToFrame, reloadSignal, seedBaseline])
 
   const handleReloadFromDisk = useCallback(() => {
     const name = designRef.current
@@ -1029,13 +1097,7 @@ function Model3dDirectiveCard({ ctx, attrs, sessionId }) {
 
   const openInPane = () => {
     setPaneSelectedDesign(design)
-    if (sdk.host && typeof sdk.host.revealPane === 'function') {
-      try {
-        sdk.host.revealPane(`${PLUGIN_ID}:viewer`)
-      } catch (_err) {
-        // Older desktops may not reveal panes programmatically.
-      }
-    }
+    reveal3DPane()
   }
 
   return jsxs('div', {
@@ -1096,6 +1158,42 @@ export default {
         data: {
           name: 'model3d',
           render: props => jsx(Model3dDirectiveCard, { ctx, ...props })
+        }
+      })
+    }
+    if (sdk.STATUSBAR_AREAS && typeof sdk.STATUSBAR_AREAS.right === 'string') {
+      ctx.register({
+        id: 'toggle-3d',
+        area: sdk.STATUSBAR_AREAS.right,
+        order: 70,
+        render: () => jsx(Toggle3DStatusButton, { ctx })
+      })
+    }
+    if (typeof sdk.PALETTE_AREA === 'string') {
+      ctx.register({
+        id: 'toggle-3d-palette',
+        area: sdk.PALETTE_AREA,
+        data: {
+          id: 'bambu-lab.toggle3d',
+          action: 'bambu-lab.toggle3d',
+          label: 'Toggle 3D Viewer',
+          keywords: ['3d', 'viewer', 'bambu', 'openscad', 'stl', 'cad', 'model'],
+          detail: () => (isViewerPaneVisible() ? 'Shown' : 'Hidden'),
+          detailVariant: 'state',
+          run: () => toggle3DPane(ctx)
+        }
+      })
+    }
+    if (typeof sdk.KEYBINDS_AREA === 'string') {
+      ctx.register({
+        id: 'toggle-3d-keybind',
+        area: sdk.KEYBINDS_AREA,
+        data: {
+          id: 'bambu-lab.toggle3d',
+          category: 'view',
+          defaults: ['mod+alt+d'],
+          label: 'Toggle 3D Viewer',
+          run: () => toggle3DPane(ctx)
         }
       })
     }
