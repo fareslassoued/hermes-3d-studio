@@ -1,0 +1,9 @@
+package: three
+version: 0.169.0
+license: MIT (see LICENSE)
+source_tarball: npm pack three@0.169.0 (shasum 4a62114988ad9728d73526d1f1de6760c56b4adc)
+files:
+  - three.module.min.js <- package/build/three.module.min.js
+  - STLLoader.js <- package/examples/jsm/loaders/STLLoader.js
+  - OrbitControls.js <- package/examples/jsm/controls/OrbitControls.js
+  - LICENSE <- package/LICENSE

@@ -30,6 +30,70 @@ optionally `BAMBU_STUDIO_PATH`, `OPENSCAD_PATH`, `OPENSCAD_MCP_WORKSPACE`,
 `OPENSCAD_MCP_PRINTERS`. **Walk the user through `references/setup.md` if anything
 is missing — including the printer-side LAN-only mode switch — before guessing.**
 
+## Hermes Desktop 3D pane & inline cards
+
+When the user runs Hermes Desktop, the packaged **3D** pane (right sidebar) shows the
+workspace design live:
+
+- **Auto-refresh**: polls the design metadata (~2 s) and reloads the model, keeping the
+  camera, when the `openscad` MCP writes a new `.scad`/STL to `OPENSCAD_MCP_WORKSPACE`.
+  If the user has unsaved parameter/source edits, an "Updated on disk — Reload /
+  Dismiss" banner appears instead of discarding them.
+- **Live parameter tweaks**: edit top-level `.scad` variables and Apply for a
+  non-destructive preview render, or Save to `.scad` to rewrite the defaults and export
+  a fresh STL. The **Source** tab edits the `.scad` directly (`Save & Render`); on a
+  syntax error the source is saved but the last valid STL stays served (HTTP 422).
+- **Pin notes**: toggle **Pin** (or Shift+Click) on the mesh to place a note at exact
+  model-space `[x, y, z]` coordinates stored in `<design>/notes.json`; notes survive
+  re-renders. Read-only bundled examples keep notes only in the current session until
+  copied to the workspace.
+- **Ask Hermes**: sends the design, changed parameters, and selected (or all) pin notes
+  as a `[3D model tweak request]` block into the chat composer — it never sends the
+  message automatically.
+- **Build Plate**: choose `A1 mini`, `A1/P1S/X1C`, `H2D`, or `Off` in **View ▾ → Build
+  plate**. The viewer draws the bed outline/grid and appends a fit check to the HUD
+  (`Fits …`, destructive overflow warning, and `Z < 0` notice when below the bed). The
+  default comes from `BAMBU_MODEL` / `/designs` (`default_printer`), and a manual choice
+  is remembered (host storage in Desktop, `localStorage` in standalone).
+- **Caliper Measurement**: toggle **Measure** (`M`) and click two surface points (no
+  Shift) to draw a 3D line and floating pill with Euclidean distance plus
+  `ΔX / ΔY / ΔZ` in millimeters. Next click starts a fresh pair; `Esc` exits.
+  `Shift+Click` remains strictly for Pin Notes.
+- **Section Plane**: toggle **Section** (`X`) to clip along `Z`, `X`, or `Y` with a
+  slider, live mm readout, **Flip**, and **Reset** — useful for internal cavities and
+  through-holes without changing the design.
+- **Camera presets**: **View ▾ → Fit / Iso / Top / Front / Side** (or `1` Iso, `2` Top,
+  `3` Front, `4` Side, `F` Fit).
+- **Export**: **Export ▾ → Download STL** downloads the current mesh; **Snapshot PNG**
+  downloads a themed snapshot of the current viewport.
+- **Version History**: when a design has snapshots under `<design>/versions/`, the
+  sidebar shows **History (N)**. Clicking a version previews its STL, source, and
+  parameters read-only (`Previewing v… (read-only)` banner); **Restore** backs up the
+  current `.scad` and promotes the selected version, while **Back to current** returns
+  to the live design.
+- **Slice & Print**: inserts a structured `[Slice & print request]` block into the
+  Hermes chat composer (design, active Build Plate, dimensions, volume, watertightness,
+  bed fit, and warnings for unsaved parameter tweaks, non-watertight mesh, overflow, or
+  `Z < 0`). It never auto-sends. When such a request arrives, if slicing requires running
+  headless Bambu Studio CLI on another machine (`terminal(device="user")`, helper
+  scripts, or cross-host file transfers), state upfront what will run and confirm first
+  (or offer the zero-command alternative: **Export ▾ → Download STL** into Bambu Studio
+  GUI). Always report estimated print time and filament usage and wait for explicit user
+  go before starting a print.
+
+After creating or updating a design (`create_design` / `update_design` /
+`export_design`), you can add a standalone paragraph to the reply:
+
+```text
+::model3d{design="<design-name>"}
+```
+
+Hermes Desktop renders it as a compact interactive 3D card inline in the transcript
+(parameters panel collapsed, expandable) with **Open in 3D pane** and Ask Hermes
+targeting that chat's composer. Use the exact workspace design folder name (no path
+separators or `..`). Non-Desktop clients see a plain paragraph, so keep the normal
+text summary alongside it.
+
 ## The loop
 
 1. **Status first.** `mcp__bambu__get_printer_status` → state (IDLE/RUNNING), temps,
@@ -56,10 +120,14 @@ is missing — including the printer-side LAN-only mode switch — before guessi
 4. **Slice.**
    - If a Bambu Studio CLI is installed where the MCP server runs (Desktop-on-the-same-PC
      setups): the MCP's `slice_stl` / `slice_with_template` work directly.
-   - Otherwise: the user slices in the Bambu Studio GUI (their profile, their click), or
-     you drive the **Bambu Studio CLI headless on the machine where Studio is installed**
-     — exact commands, profile paths, `result.json` fields and the Windows quoting
-     pitfall are in `references/slicing.md`.
+   - Otherwise (remote VPS + separate desktop): default to guiding the user to
+     **Export ▾ → Download STL** in the 3D pane and slice in the Bambu Studio GUI (their
+     profiles, their click, zero commands on their PC). Only drive the **Bambu Studio CLI
+     headless on the user's desktop** after stating upfront what will run (including any
+     temporary helper scripts or `.gcode.3mf` transfer between hosts) and getting
+     confirmation — then clean up temporary scripts and listeners afterwards. Exact
+     commands, profile paths, `result.json` fields, and CLI pitfalls are in
+     `references/slicing.md`.
    - Read-back the slice: `result.json` (`error_string`, `total_predication`,
      `filaments[].total_used_g`, `feature_type_times`) or `inspect_print_file`.
 5. **Print — only on explicit user go.** Never start, pause, stop, reheat or clear
@@ -88,6 +156,12 @@ is missing — including the printer-side LAN-only mode switch — before guessi
 
 ## Hard rules
 
+- **No surprise cross-machine scripts or transfer listeners.** Before running headless
+  Bambu Studio CLI on a separate desktop (`terminal(device="user")`), writing helper
+  scripts, or starting a temporary file-transfer server between hosts, tell the user
+  upfront what will run and confirm (and note that the user's Hermes approval mode —
+  e.g. Ask/Step-by-step vs. Smart — governs per-command execution). Clean up temporary
+  listeners and scripts afterwards.
 - **No unsupervised print actions.** Start/pause/stop/temperature/fans only with the
   user's go in this conversation. Reading status/camera/files is always fine.
 - **Secrets never in chat or `mcp.json`.** The access code goes in `~/.hermes/.env`

@@ -8,8 +8,11 @@
   `BAMBU_STUDIO_PATH` if auto-detection fails. `print_3mf` then uploads (FTPS) and
   starts the job (MQTT).
 - **GUI / CLI-on-desktop lane** — when Hermes is a remote VPS and Bambu Studio is on
-  the user's desktop: the user slices in the GUI, OR you run the CLI headless on the
-  desktop through your terminal tool (Windows: PowerShell `terminal(device="user")`).
+  the user's desktop: the zero-command default is **Export ▾ → Download STL** and
+  slicing in the Bambu Studio GUI. Only run the CLI headless on the desktop via
+  `terminal(device="user")` after telling the user upfront what will run (including
+  any temporary helper scripts or `.gcode.3mf` transfer back to the VPS) and getting
+  confirmation; clean up temporary scripts and listeners afterwards.
 
 ## 2. Bambu Studio CLI headless (verified recipe)
 
@@ -44,6 +47,11 @@ A GUI-subsystem exe prints nothing to the console on Windows — read `result.js
 spaces and does NOT quote paths containing spaces → the slicer fails with
 `The input files to the slicer are not found.` Build one argument string with
 embedded quotes, as above.
+
+**Pitfall (Filament `inherits` chain):** raw `@BBL <model>` filament presets can
+reference a parent `@base` JSON that the CLI does not always flatten (yielding `0 g`
+filament weight and a wrong time estimate). Merging `@base` + `@BBL <model>` into one
+resolved filament JSON before passing `--load-filaments` yields accurate weight and time.
 
 Slicing a .3mf that has its own settings: pass only `--slice 0 --outputdir … --export-3mf … --allow-newer-file <file.3mf>`
 (no `--load-settings`) → the embedded project settings are used. Passing

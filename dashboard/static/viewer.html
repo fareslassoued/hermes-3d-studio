@@ -1,0 +1,3683 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Bambu Lab 3D Viewer</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --viewer-text-primary: var(--ui-text-primary, var(--foreground, CanvasText));
+    --viewer-text-secondary: var(--ui-text-secondary, var(--muted-foreground, GrayText));
+    --viewer-accent: var(--ui-accent, var(--accent, Highlight));
+    --viewer-stroke: var(--ui-stroke-secondary, var(--border, GrayText));
+    --viewer-card: var(--ui-bg-card, var(--ui-bg-elevated, var(--card, Canvas)));
+    --viewer-background: var(--ui-editor-surface-background, var(--ui-bg-editor, var(--ui-surface-background, var(--background, Canvas))));
+    --viewer-destructive: var(--ui-red, var(--destructive, Mark));
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--viewer-background);
+    color: var(--viewer-text-primary);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 12px;
+  }
+  option {
+    background: var(--viewer-card);
+    color: var(--viewer-text-primary);
+  }
+  button, select, input, textarea {
+    font: inherit;
+    color: var(--viewer-text-primary);
+    background: transparent;
+  }
+  button {
+    border: 1px solid var(--viewer-stroke);
+    border-radius: 6px;
+    padding: 3px 8px;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--viewer-accent) 14%, transparent);
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  button.active {
+    background: color-mix(in srgb, var(--viewer-accent) 20%, transparent);
+    border-color: var(--viewer-accent);
+  }
+  input[type="checkbox"], input[type="range"] {
+    accent-color: var(--viewer-accent);
+  }
+  #app {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  #toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--viewer-stroke);
+    background: color-mix(in srgb, var(--viewer-card) 78%, transparent);
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+  }
+  #tabs, #view-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+  }
+  .toolbar-popover {
+    position: relative;
+    display: inline-flex;
+    flex: 0 0 auto;
+  }
+  .popover {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    z-index: 30;
+    display: none;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 178px;
+    padding: 6px;
+    border-radius: 8px;
+    border: 1px solid var(--viewer-stroke);
+    background: color-mix(in srgb, var(--viewer-card) 96%, transparent);
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--viewer-text-primary) 18%, transparent);
+  }
+  .popover.visible { display: flex; }
+  .popover button {
+    width: 100%;
+    text-align: left;
+  }
+  .popover-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 2px 0;
+    color: var(--viewer-text-secondary);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .popover-row select {
+    max-width: 118px;
+    padding: 2px 4px;
+    border-radius: 5px;
+    border: 1px solid var(--viewer-stroke);
+    background: var(--viewer-card);
+  }
+  #design-label {
+    color: var(--viewer-text-secondary);
+    margin-left: auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #main {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+  }
+  #model-pane {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+  #viewport {
+    position: absolute;
+    inset: 0;
+    background: transparent;
+  }
+  #viewport canvas { display: block; width: 100%; height: 100%; }
+  #source-pane {
+    position: absolute;
+    inset: 0;
+    display: none;
+    padding: 8px;
+    gap: 6px;
+    flex-direction: column;
+    background: color-mix(in srgb, var(--viewer-card) 90%, transparent);
+  }
+  #source-pane.visible { display: flex; }
+  #source-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+  }
+  #source-status {
+    color: var(--viewer-text-secondary);
+    margin-right: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #source-readonly-hint {
+    display: none;
+    padding: 4px 6px;
+    border: 1px solid var(--viewer-stroke);
+    border-radius: 6px;
+    color: var(--viewer-text-secondary);
+    align-items: center;
+    gap: 6px;
+  }
+  #source-readonly-hint.visible { display: flex; }
+  #source-editor {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+    resize: none;
+    border: 1px solid var(--viewer-stroke);
+    border-radius: 6px;
+    padding: 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    line-height: 1.45;
+    background: transparent;
+    white-space: pre;
+    tab-size: 2;
+  }
+  #param-panel {
+    width: 198px;
+    flex: 0 0 198px;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid var(--viewer-stroke);
+    background: color-mix(in srgb, var(--viewer-card) 82%, transparent);
+  }
+  #param-panel.collapsed { display: none; }
+  #param-header {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--viewer-stroke);
+    flex: 0 0 auto;
+  }
+  #param-title { font-weight: 600; }
+  #dirty-badge {
+    display: none;
+    margin-left: auto;
+    padding: 1px 5px;
+    border-radius: 999px;
+    border: 1px solid var(--viewer-accent);
+    color: var(--viewer-accent);
+    font-size: 10px;
+    white-space: nowrap;
+  }
+  #dirty-badge.visible { display: inline-block; }
+  #param-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 4px 8px 8px;
+  }
+  #param-empty {
+    color: var(--viewer-text-secondary);
+    padding: 8px 0;
+  }
+  .param-section {
+    margin-top: 8px;
+  }
+  .param-section:first-child { margin-top: 2px; }
+  .param-section-title {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--viewer-text-secondary);
+    margin-bottom: 4px;
+  }
+  .param-row {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 5px 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--viewer-stroke) 45%, transparent);
+  }
+  .param-row:last-child { border-bottom: none; }
+  .param-label-line {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .param-label {
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .param-unit {
+    color: var(--viewer-text-secondary);
+    font-size: 10px;
+  }
+  .param-dirty-dot {
+    display: none;
+    margin-left: auto;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--viewer-accent);
+    flex: 0 0 auto;
+  }
+  .param-row.changed .param-dirty-dot { display: inline-block; }
+  .param-controls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .param-controls input[type="number"],
+  .param-controls input[type="text"],
+  .param-controls select {
+    width: 100%;
+    min-width: 0;
+    padding: 2px 4px;
+    border-radius: 5px;
+    border: 1px solid var(--viewer-stroke);
+    background: transparent;
+  }
+  .param-controls input[type="range"] {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 60px;
+  }
+  .param-controls input[type="number"] {
+    flex: 0 0 58px;
+    width: 58px;
+  }
+  .param-controls select { flex: 1 1 auto; }
+  .param-controls option {
+    background: var(--viewer-card);
+    color: var(--viewer-text-primary);
+  }
+  .param-comment {
+    font-size: 10px;
+    color: var(--viewer-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #param-actions {
+    flex: 0 0 auto;
+    border-top: 1px solid var(--viewer-stroke);
+    padding: 6px 8px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  #param-button-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  #param-hint {
+    color: var(--viewer-text-secondary);
+    font-size: 10px;
+    display: none;
+  }
+  #param-hint.visible { display: block; }
+  #auto-apply-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--viewer-text-secondary);
+    font-size: 11px;
+  }
+  #banner {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    z-index: 5;
+    display: none;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--viewer-destructive);
+    background: color-mix(in srgb, var(--viewer-card) 90%, transparent);
+    color: var(--viewer-destructive);
+    white-space: pre-wrap;
+    max-height: 40%;
+    overflow-y: auto;
+  }
+  #banner.visible { display: block; }
+  #hud {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--viewer-stroke);
+    background: color-mix(in srgb, var(--viewer-card) 82%, transparent);
+    color: var(--viewer-text-secondary);
+    pointer-events: none;
+    font-size: 11px;
+    letter-spacing: 0.01em;
+    max-width: calc(100% - 20px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #hud.danger {
+    color: var(--viewer-destructive);
+    border-color: var(--viewer-destructive);
+  }
+  #loading {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 4;
+    display: none;
+    padding: 3px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--viewer-stroke);
+    background: color-mix(in srgb, var(--viewer-card) 88%, transparent);
+    color: var(--viewer-text-secondary);
+  }
+  #loading.visible { display: block; }
+  #empty-hint {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    color: var(--viewer-text-secondary);
+    pointer-events: none;
+    text-align: center;
+    padding: 16px;
+  }
+  #empty-hint.visible { display: flex; }
+  #pin-markers {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .pin-badge {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    border-radius: 999px;
+    border: 1px solid var(--viewer-card);
+    background: var(--viewer-accent);
+    color: var(--viewer-card);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1;
+    cursor: pointer;
+    pointer-events: auto;
+    transform: translate(-50%, -50%);
+    user-select: none;
+    box-shadow: 0 0 0 1px var(--viewer-stroke);
+  }
+  .pin-badge.selected {
+    background: var(--viewer-destructive);
+    box-shadow: 0 0 0 2px var(--viewer-accent);
+  }
+  .pin-badge.hidden { display: none; }
+  #pin-form {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 6;
+    display: none;
+    width: min(290px, calc(100% - 24px));
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid var(--viewer-stroke);
+    background: color-mix(in srgb, var(--viewer-card) 96%, transparent);
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--viewer-text-primary) 18%, transparent);
+  }
+  #pin-form.visible { display: flex; }
+  #pin-form-title { font-weight: 600; }
+  #pin-form-coords {
+    color: var(--viewer-text-secondary);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+  }
+  #pin-form-input {
+    width: 100%;
+    min-height: 54px;
+    resize: vertical;
+    border: 1px solid var(--viewer-stroke);
+    border-radius: 6px;
+    padding: 5px 6px;
+    background: transparent;
+  }
+  #pin-form-hint {
+    display: none;
+    color: var(--viewer-text-secondary);
+    font-size: 10px;
+  }
+  #pin-form-hint.visible { display: block; }
+  #pin-form-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+  #ask-readout {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    z-index: 7;
+    display: none;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--viewer-accent);
+    background: color-mix(in srgb, var(--viewer-card) 94%, transparent);
+    color: var(--viewer-text-primary);
+    max-height: 40%;
+    overflow-y: auto;
+  }
+  #ask-readout.visible { display: block; }
+  #ask-readout-text {
+    margin: 0 0 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    white-space: pre-wrap;
+  }
+  #notes-panel {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 38%;
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--viewer-stroke);
+  }
+  #notes-header {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--viewer-stroke);
+    font-weight: 600;
+    flex: 0 0 auto;
+  }
+  #notes-count {
+    color: var(--viewer-text-secondary);
+    font-weight: 400;
+  }
+  #notes-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 4px 8px 8px;
+  }
+  #notes-empty {
+    color: var(--viewer-text-secondary);
+    font-size: 10px;
+    padding: 4px 0;
+  }
+  .note-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 5px 4px;
+    border-bottom: 1px solid color-mix(in srgb, var(--viewer-stroke) 45%, transparent);
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .note-row:last-child { border-bottom: none; }
+  .note-row.selected {
+    background: color-mix(in srgb, var(--viewer-accent) 16%, transparent);
+  }
+  .note-row-head {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .note-row-index {
+    color: var(--viewer-accent);
+    font-weight: 600;
+  }
+  .note-row-coords {
+    color: var(--viewer-text-secondary);
+    font-size: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .note-row-delete {
+    margin-left: auto;
+    padding: 0 5px;
+    border-radius: 4px;
+    font-size: 10px;
+  }
+  .note-row-text { overflow-wrap: anywhere; }
+  .note-row-unsaved {
+    color: var(--viewer-text-secondary);
+    font-size: 10px;
+    font-style: italic;
+  }
+  #action-primary-row {
+    display: flex;
+    gap: 4px;
+  }
+  #action-primary-row button {
+    flex: 1 1 0;
+  }
+  #btn-ask-hermes, #btn-slice-print {
+    border-color: var(--viewer-accent);
+    background: color-mix(in srgb, var(--viewer-accent) 18%, transparent);
+    font-weight: 600;
+  }
+  #btn-ask-hermes:hover:not(:disabled), #btn-slice-print:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--viewer-accent) 28%, transparent);
+  }
+  #history-panel {
+    display: none;
+    margin-top: 10px;
+    border-top: 1px solid var(--viewer-stroke);
+    padding-top: 6px;
+  }
+  #history-toggle {
+    width: 100%;
+    border: none;
+    background: transparent;
+    padding: 2px 0;
+    text-align: left;
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--viewer-text-secondary);
+  }
+  #history-toggle:hover:not(:disabled) {
+    background: transparent;
+    color: var(--viewer-text-primary);
+  }
+  #history-list {
+    display: none;
+    flex-direction: column;
+    gap: 3px;
+    margin-top: 4px;
+  }
+  .history-row {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 4px 6px;
+    text-align: left;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+  }
+  .history-row:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--viewer-accent) 12%, transparent);
+  }
+  .history-row.current {
+    border-color: var(--viewer-accent);
+  }
+  .history-row.previewing {
+    background: color-mix(in srgb, var(--viewer-accent) 18%, transparent);
+  }
+  .history-row-title {
+    font-weight: 600;
+    color: var(--viewer-text-primary);
+  }
+  .history-row-meta {
+    width: 100%;
+    color: var(--viewer-text-secondary);
+    font-size: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #version-banner {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    z-index: 8;
+    display: none;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--viewer-accent);
+    background: color-mix(in srgb, var(--viewer-card) 94%, transparent);
+    color: var(--viewer-text-primary);
+  }
+  #version-banner.visible { display: flex; }
+  #version-banner-text {
+    margin-right: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #measure-overlay {
+    position: absolute;
+    left: 50%;
+    bottom: 46px;
+    transform: translateX(-50%);
+    z-index: 7;
+    display: none;
+    align-items: center;
+    gap: 8px;
+    max-width: calc(100% - 20px);
+    padding: 4px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--viewer-accent);
+    background: color-mix(in srgb, var(--viewer-card) 94%, transparent);
+    color: var(--viewer-text-primary);
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  #measure-overlay.visible { display: flex; }
+  #measure-overlay-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #section-overlay {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    z-index: 7;
+    display: none;
+    flex-direction: column;
+    gap: 5px;
+    width: min(224px, calc(100% - 20px));
+    padding: 8px;
+    border-radius: 8px;
+    border: 1px solid var(--viewer-stroke);
+    background: color-mix(in srgb, var(--viewer-card) 94%, transparent);
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--viewer-text-primary) 18%, transparent);
+  }
+  #section-overlay.visible { display: flex; }
+  #section-header {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-weight: 600;
+  }
+  #section-title { margin-right: auto; }
+  .section-close {
+    padding: 0 5px;
+    line-height: 1.3;
+  }
+  #section-axes {
+    display: flex;
+    gap: 4px;
+  }
+  #section-axes button {
+    flex: 1 1 0;
+  }
+  #section-slider { width: 100%; }
+  #section-readout {
+    color: var(--viewer-text-secondary);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+  }
+  #section-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+  textarea[readonly] { opacity: 0.82; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./static/three.module.min.js",
+    "stl-loader": "./static/STLLoader.js",
+    "orbit-controls": "./static/OrbitControls.js",
+    "viewer-tools": "./static/viewer-tools.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app">
+  <div id="toolbar">
+    <div id="tabs" role="tablist">
+      <button type="button" id="tab-model" class="active" role="tab">Model</button>
+      <button type="button" id="tab-source" role="tab">Source</button>
+    </div>
+    <div class="toolbar-popover">
+      <button type="button" id="btn-view-menu" aria-haspopup="true" aria-expanded="false" title="View options">View ▾</button>
+      <div id="view-popover" class="popover" role="menu" aria-label="View options">
+        <button type="button" id="btn-fit" title="Fit model in view (F)">Fit</button>
+        <button type="button" class="view-preset" data-view-preset="iso" title="Isometric view (1)">Iso</button>
+        <button type="button" class="view-preset" data-view-preset="top" title="Top view (2)">Top</button>
+        <button type="button" class="view-preset" data-view-preset="front" title="Front view (3)">Front</button>
+        <button type="button" class="view-preset" data-view-preset="side" title="Side view (4)">Side</button>
+        <button type="button" id="btn-material" title="Toggle material">Material: Standard</button>
+        <label class="popover-row" for="printer-profile-select">
+          <span>Build plate</span>
+          <select id="printer-profile-select" aria-label="Build plate">
+            <option value="a1-mini">A1 mini</option>
+            <option value="a1-p1s-x1c" selected>A1/P1S/X1C</option>
+            <option value="h2d">H2D</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
+      </div>
+    </div>
+    <div id="view-actions">
+      <button type="button" id="btn-edges" class="active" title="Toggle CAD edges">Edges</button>
+      <button type="button" id="btn-pin" title="Pin note on model (Shift+Click)">Pin</button>
+      <button type="button" id="btn-measure" title="Measure between two surface points (M)">Measure</button>
+      <button type="button" id="btn-section" title="Toggle section plane (X)">Section</button>
+    </div>
+    <div class="toolbar-popover">
+      <button type="button" id="btn-export-menu" aria-haspopup="true" aria-expanded="false" title="Export">Export ▾</button>
+      <div id="export-popover" class="popover" role="menu" aria-label="Export">
+        <button type="button" id="btn-export-stl">Download STL</button>
+        <button type="button" id="btn-export-png">Snapshot PNG</button>
+      </div>
+    </div>
+    <button type="button" id="btn-params-toggle" class="active" title="Show or hide parameters">Parameters</button>
+    <div id="design-label">No design selected</div>
+  </div>
+  <div id="main">
+    <div id="model-pane">
+      <div id="viewport" aria-label="3D model viewport"></div>
+      <div id="pin-markers" aria-hidden="true"></div>
+      <div id="pin-form" role="dialog" aria-label="Pin note">
+        <div id="pin-form-title">Pin note</div>
+        <div id="pin-form-coords">(0, 0, 0)</div>
+        <textarea id="pin-form-input" placeholder="Describe what to change at this point…" aria-label="Pin note text"></textarea>
+        <div id="pin-form-hint"></div>
+        <div id="pin-form-actions">
+          <button type="button" id="btn-pin-cancel">Cancel</button>
+          <button type="button" id="btn-pin-save">Save note</button>
+        </div>
+      </div>
+      <div id="ask-readout" role="status">
+        <p id="ask-readout-text"></p>
+        <button type="button" id="btn-ask-readout-close">Close</button>
+      </div>
+      <div id="version-banner" role="status">
+        <span id="version-banner-text"></span>
+        <button type="button" id="btn-version-restore">Restore</button>
+        <button type="button" id="btn-version-back">Back to current</button>
+      </div>
+      <div id="banner" role="alert"></div>
+      <div id="loading">Loading…</div>
+      <div id="empty-hint">Waiting for a design…</div>
+      <div id="hud">Demo cube</div>
+      <div id="measure-overlay" role="status">
+        <span id="measure-overlay-text"></span>
+        <button type="button" id="btn-measure-clear">Clear</button>
+      </div>
+      <div id="section-overlay" role="region" aria-label="Section plane">
+        <div id="section-header">
+          <span id="section-title">Section plane</span>
+          <button type="button" id="btn-section-close" class="section-close" title="Close section plane">×</button>
+        </div>
+        <div id="section-axes">
+          <button type="button" class="section-axis active" data-section-axis="z" title="Z axis">Z</button>
+          <button type="button" class="section-axis" data-section-axis="x" title="X axis">X</button>
+          <button type="button" class="section-axis" data-section-axis="y" title="Y axis">Y</button>
+        </div>
+        <input type="range" id="section-slider" min="0" max="1000" value="500" aria-label="Section position">
+        <div id="section-readout">Z = 0 mm</div>
+        <div id="section-actions">
+          <button type="button" id="btn-section-flip">Flip</button>
+          <button type="button" id="btn-section-reset">Reset</button>
+        </div>
+      </div>
+      <div id="source-pane">
+        <div id="source-toolbar">
+          <span id="source-status"></span>
+          <button type="button" id="btn-source-save">Save &amp; Render</button>
+          <button type="button" id="btn-source-revert">Revert</button>
+        </div>
+        <div id="source-readonly-hint">
+          <span>Copy to workspace to edit</span>
+          <button type="button" id="btn-source-copy">Copy to workspace</button>
+        </div>
+        <textarea id="source-editor" spellcheck="false" aria-label="OpenSCAD source"></textarea>
+      </div>
+    </div>
+    <aside id="param-panel" aria-label="Model parameters">
+      <div id="param-header">
+        <span id="param-title">Parameters</span>
+        <span id="dirty-badge">Modified vs saved</span>
+      </div>
+      <div id="param-scroll">
+        <div id="param-form"></div>
+        <div id="param-empty">No parameters found.</div>
+        <div id="history-panel">
+          <button type="button" id="history-toggle" aria-expanded="true">History (<span id="history-count">0</span>)</button>
+          <div id="history-list"></div>
+        </div>
+      </div>
+      <div id="notes-panel" aria-label="Pin notes">
+        <div id="notes-header">
+          <span>Notes</span>
+          <span id="notes-count"></span>
+        </div>
+        <div id="notes-list"></div>
+      </div>
+      <div id="param-actions">
+        <div id="auto-apply-row">
+          <input type="checkbox" id="auto-apply-toggle">
+          <label for="auto-apply-toggle">Auto-apply</label>
+        </div>
+        <div id="param-button-row">
+          <button type="button" id="btn-apply">Apply</button>
+          <button type="button" id="btn-save">Save to .scad</button>
+          <button type="button" id="btn-reset">Reset</button>
+        </div>
+        <div id="action-primary-row">
+          <button type="button" id="btn-ask-hermes" title="Insert a tweak request into the Hermes chat composer">Ask Hermes</button>
+          <button type="button" id="btn-slice-print" title="Insert a slice & print request into the Hermes chat composer">Slice &amp; Print</button>
+        </div>
+        <div id="param-hint">Bundled example is read-only — copy it to your workspace to save changes.</div>
+      </div>
+    </aside>
+  </div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { STLLoader } from 'stl-loader';
+import { OrbitControls } from 'orbit-controls';
+import {
+  getPrinterProfile,
+  normalizePrinterModel,
+  computeBedCenter,
+  evaluateBedFit,
+  cameraPresetPose,
+  computeMeasurement,
+  sectionPlaneBounds,
+  sectionPlaneEquation,
+  formatSlicePrintBlock
+} from 'viewer-tools';
+
+const EMBEDDED = window.parent !== window;
+const root = document.documentElement;
+const viewport = document.getElementById('viewport');
+const hud = document.getElementById('hud');
+const banner = document.getElementById('banner');
+const loadingEl = document.getElementById('loading');
+const emptyHint = document.getElementById('empty-hint');
+const designLabel = document.getElementById('design-label');
+const sourcePane = document.getElementById('source-pane');
+const sourceEditor = document.getElementById('source-editor');
+const sourceStatus = document.getElementById('source-status');
+const sourceReadonlyHint = document.getElementById('source-readonly-hint');
+const btnSourceSave = document.getElementById('btn-source-save');
+const btnSourceRevert = document.getElementById('btn-source-revert');
+const btnSourceCopy = document.getElementById('btn-source-copy');
+const tabModel = document.getElementById('tab-model');
+const tabSource = document.getElementById('tab-source');
+const btnFit = document.getElementById('btn-fit');
+const btnMaterial = document.getElementById('btn-material');
+const btnEdges = document.getElementById('btn-edges');
+const btnParamsToggle = document.getElementById('btn-params-toggle');
+const paramPanel = document.getElementById('param-panel');
+const paramForm = document.getElementById('param-form');
+const paramEmpty = document.getElementById('param-empty');
+const dirtyBadge = document.getElementById('dirty-badge');
+const autoApplyToggle = document.getElementById('auto-apply-toggle');
+const btnApply = document.getElementById('btn-apply');
+const btnSave = document.getElementById('btn-save');
+const btnReset = document.getElementById('btn-reset');
+const paramHint = document.getElementById('param-hint');
+const btnPin = document.getElementById('btn-pin');
+const pinMarkersContainer = document.getElementById('pin-markers');
+const pinForm = document.getElementById('pin-form');
+const pinFormCoords = document.getElementById('pin-form-coords');
+const pinFormInput = document.getElementById('pin-form-input');
+const pinFormHint = document.getElementById('pin-form-hint');
+const btnPinSave = document.getElementById('btn-pin-save');
+const btnPinCancel = document.getElementById('btn-pin-cancel');
+const notesList = document.getElementById('notes-list');
+const notesCount = document.getElementById('notes-count');
+const btnAskHermes = document.getElementById('btn-ask-hermes');
+const askReadout = document.getElementById('ask-readout');
+const askReadoutText = document.getElementById('ask-readout-text');
+const btnAskReadoutClose = document.getElementById('btn-ask-readout-close');
+const btnMeasure = document.getElementById('btn-measure');
+const btnSection = document.getElementById('btn-section');
+const btnViewMenu = document.getElementById('btn-view-menu');
+const btnExportMenu = document.getElementById('btn-export-menu');
+const viewPopover = document.getElementById('view-popover');
+const exportPopover = document.getElementById('export-popover');
+const printerSelect = document.getElementById('printer-profile-select');
+const viewPresetButtons = Array.from(document.querySelectorAll('[data-view-preset]'));
+const btnExportStl = document.getElementById('btn-export-stl');
+const btnExportPng = document.getElementById('btn-export-png');
+const btnSlicePrint = document.getElementById('btn-slice-print');
+const measureOverlay = document.getElementById('measure-overlay');
+const measureOverlayText = document.getElementById('measure-overlay-text');
+const btnMeasureClear = document.getElementById('btn-measure-clear');
+const sectionOverlay = document.getElementById('section-overlay');
+const sectionSlider = document.getElementById('section-slider');
+const sectionReadout = document.getElementById('section-readout');
+const sectionAxisButtons = Array.from(document.querySelectorAll('[data-section-axis]'));
+const btnSectionFlip = document.getElementById('btn-section-flip');
+const btnSectionReset = document.getElementById('btn-section-reset');
+const btnSectionClose = document.getElementById('btn-section-close');
+const versionBanner = document.getElementById('version-banner');
+const versionBannerText = document.getElementById('version-banner-text');
+const btnVersionRestore = document.getElementById('btn-version-restore');
+const btnVersionBack = document.getElementById('btn-version-back');
+const historySection = document.getElementById('history-panel');
+const historyToggle = document.getElementById('history-toggle');
+const historyCount = document.getElementById('history-count');
+const historyList = document.getElementById('history-list');
+
+const VAR_COLOR_MAP = {
+  textPrimary: ['--ui-text-primary', '--foreground'],
+  textSecondary: ['--ui-text-secondary', '--muted-foreground'],
+  accent: ['--ui-accent', '--accent'],
+  stroke: ['--ui-stroke-secondary', '--border'],
+  card: ['--ui-bg-card', '--ui-bg-elevated', '--card'],
+  background: ['--ui-editor-surface-background', '--ui-bg-editor', '--ui-surface-background', '--background'],
+  destructive: ['--ui-red', '--destructive']
+};
+
+const colorProbe = document.createElement('canvas').getContext('2d');
+
+function readVar(name) {
+  return getComputedStyle(root).getPropertyValue(name).trim();
+}
+
+function normalizeColor(value, fallback) {
+  if (!colorProbe) return fallback;
+  try {
+    colorProbe.fillStyle = fallback;
+    if (value) colorProbe.fillStyle = value;
+    return colorProbe.fillStyle || fallback;
+  } catch (_err) {
+    return fallback;
+  }
+}
+
+function themeColor(key, fallback) {
+  const names = VAR_COLOR_MAP[key] || [];
+  for (const name of names) {
+    const value = readVar(name);
+    if (value) return normalizeColor(value, fallback);
+  }
+  return normalizeColor('', fallback);
+}
+
+function applyThemeVars(vars) {
+  if (!vars || typeof vars !== 'object') return;
+  for (const [name, value] of Object.entries(vars)) {
+    if (typeof name !== 'string' || !name.startsWith('--')) continue;
+    if (typeof value === 'string' && value.trim()) {
+      root.style.setProperty(name, value.trim());
+    }
+  }
+}
+
+function setStatusText(text) {
+  loadingEl.textContent = text;
+}
+
+function showLoading(text) {
+  if (text) setStatusText(text);
+  loadingEl.classList.add('visible');
+}
+
+function hideLoading() {
+  loadingEl.classList.remove('visible');
+}
+
+function showBanner(message) {
+  if (!message) {
+    banner.classList.remove('visible');
+    banner.textContent = '';
+    return;
+  }
+  banner.textContent = message;
+  banner.classList.add('visible');
+}
+
+function hideBanner() {
+  showBanner('');
+}
+
+function emitStatus(status, extra = {}) {
+  if (!EMBEDDED) return;
+  window.parent.postMessage(
+    { source: 'bambu-viewer', type: 'status', status, ...extra },
+    '*'
+  );
+}
+
+function emitDirty() {
+  if (!EMBEDDED) return;
+  const changed = getChangedNames();
+  const sourceDirty = sourceEditor.value !== state.scadSaved;
+  window.parent.postMessage(
+    {
+      source: 'bambu-viewer',
+      type: 'dirty',
+      dirty: changed.length > 0 || sourceDirty,
+      changed,
+      sourceDirty
+    },
+    '*'
+  );
+}
+
+// ── RPC to the desktop half (or direct HTTP in standalone mode) ────────────
+
+let rpcSeq = 0;
+const pending = new Map();
+
+function makeError(data, fallbackMessage) {
+  const payload = data && typeof data === 'object' ? data : {};
+  let body = payload.body && typeof payload.body === 'object' ? payload.body : null;
+  if (!body && (payload.error || payload.ok === false || payload.scad_saved !== undefined)) {
+    body = payload;
+  }
+  const code =
+    (body && typeof body.error === 'string' ? body.error : null) ||
+    (typeof payload.code === 'string' ? payload.code : null) ||
+    (typeof payload.error === 'string' ? payload.error : null) ||
+    'request_failed';
+  const message =
+    (body && typeof body.message === 'string' ? body.message : null) ||
+    (typeof payload.message === 'string' ? payload.message : null) ||
+    fallbackMessage ||
+    'Request failed';
+  const err = new Error(message);
+  err.status =
+    payload.status ??
+    (payload.error && typeof payload.error === 'object' ? payload.error.status : undefined) ??
+    (body ? body.status : undefined);
+  err.code = code;
+  err.body = body || payload;
+  return err;
+}
+
+function encodeQuery(params) {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params || {})) {
+    if (value === undefined || value === null || value === false) continue;
+    search.set(key, value === true ? '1' : String(value));
+  }
+  const qs = search.toString();
+  return qs ? `?${qs}` : '';
+}
+
+async function standaloneRequest(action, payload = {}) {
+  const name = encodeURIComponent(payload.name || payload.design || '');
+  let url = '';
+  let options = { method: 'GET' };
+
+  if (action === 'designs') {
+    url = `./designs${encodeQuery({ include_examples: payload.includeExamples })}`;
+  } else if (action === 'model') {
+    url = `./model/${name}${encodeQuery({ format: 'json', auto_render: payload.autoRender })}`;
+  } else if (action === 'design-source') {
+    url = `./design/${name}`;
+  } else if (action === 'copy-example') {
+    url = `./examples/${name}/copy`;
+    options = { method: 'POST' };
+  } else if (action === 'apply' || action === 'render') {
+    url = './render';
+    options = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ design: payload.design, params: payload.params || {} })
+    };
+  } else if (action === 'save') {
+    url = './save';
+    options = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ design: payload.design, params: payload.params || {} })
+    };
+  } else if (action === 'save-source') {
+    url = `./design/${name}/source`;
+    options = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scad: payload.scad })
+    };
+  } else if (action === 'notes-list') {
+    url = `./notes/${name}`;
+  } else if (action === 'notes-add') {
+    url = `./notes/${name}`;
+    options = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        point: payload.point,
+        text: payload.text,
+        author: payload.author
+      })
+    };
+  } else if (action === 'notes-delete') {
+    const noteId = encodeURIComponent(
+      typeof payload.noteId === 'string'
+        ? payload.noteId
+        : typeof payload.note_id === 'string'
+          ? payload.note_id
+          : ''
+    );
+    url = `./notes/${name}/${noteId}`;
+    options = { method: 'DELETE' };
+  } else if (action === 'versions-list') {
+    url = `./versions/${name}`;
+  } else if (action === 'version-preview') {
+    const versionId = encodeURIComponent(
+      typeof payload.versionId === 'string'
+        ? payload.versionId
+        : typeof payload.version_id === 'string'
+          ? payload.version_id
+          : ''
+    );
+    url = `./versions/${name}/${versionId}/preview`;
+    options = { method: 'POST' };
+  } else if (action === 'version-restore') {
+    const versionId = encodeURIComponent(
+      typeof payload.versionId === 'string'
+        ? payload.versionId
+        : typeof payload.version_id === 'string'
+          ? payload.version_id
+          : ''
+    );
+    url = `./versions/${name}/${versionId}/restore`;
+    options = { method: 'POST' };
+  } else {
+    throw makeError({ error: 'unknown_action', message: `Unknown action: ${action}` });
+  }
+
+  const response = await fetch(url, options);
+  let data = null;
+  try {
+    data = await response.json();
+  } catch (_err) {
+    data = null;
+  }
+  if (!response.ok) {
+    const errData = data || { error: 'request_failed', message: `HTTP ${response.status}` };
+    throw makeError({ ...errData, status: response.status }, 'Request failed');
+  }
+  if (!data || typeof data !== 'object') {
+    throw makeError({ error: 'invalid_response', message: 'The backend returned an invalid response.' });
+  }
+  return data;
+}
+
+function api(action, payload = {}) {
+  if (!EMBEDDED) return standaloneRequest(action, payload);
+  return new Promise((resolve, reject) => {
+    const id = `r${++rpcSeq}`;
+    const timer = window.setTimeout(() => {
+      pending.delete(id);
+      reject(makeError({ error: 'timeout', message: 'The backend request timed out.' }));
+    }, 80000);
+    pending.set(id, { resolve, reject, timer });
+    window.parent.postMessage(
+      { source: 'bambu-viewer', type: 'request', id, action, payload },
+      '*'
+    );
+  });
+}
+
+// ── Three.js scene ──────────────────────────────────────────────────────────
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 100000);
+camera.up.set(0, 0, 1);
+camera.position.set(28, -34, 24);
+
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.localClippingEnabled = true;
+viewport.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.target.set(0, 0, 0);
+
+const hemisphere = new THREE.HemisphereLight(new THREE.Color('gray'), new THREE.Color('gray'), 1.25);
+hemisphere.color.setRGB(1, 1, 1);
+hemisphere.groundColor.setRGB(0.65, 0.65, 0.72);
+scene.add(hemisphere);
+const directional = new THREE.DirectionalLight(new THREE.Color('gray'), 2.1);
+directional.color.setRGB(1, 1, 1);
+directional.position.set(60, -80, 120);
+scene.add(directional);
+const fillLight = new THREE.DirectionalLight(new THREE.Color('gray'), 0.65);
+fillLight.color.setRGB(1, 1, 1);
+fillLight.position.set(-50, 70, 40);
+scene.add(fillLight);
+
+const demoGroup = new THREE.Group();
+scene.add(demoGroup);
+const cubeGeometry = new THREE.BoxGeometry(14, 14, 14);
+const cubeMaterial = new THREE.MeshStandardMaterial({
+  color: new THREE.Color('gray'),
+  metalness: 0.15,
+  roughness: 0.55
+});
+const cubeMesh = new THREE.Mesh(cubeGeometry, cubeMaterial);
+demoGroup.add(cubeMesh);
+const cubeEdges = new THREE.LineSegments(
+  new THREE.EdgesGeometry(cubeGeometry, 30),
+  new THREE.LineBasicMaterial({ color: new THREE.Color('gray') })
+);
+demoGroup.add(cubeEdges);
+
+const modelGroup = new THREE.Group();
+modelGroup.visible = false;
+scene.add(modelGroup);
+
+const bedGroup = new THREE.Group();
+scene.add(bedGroup);
+const measureGroup = new THREE.Group();
+scene.add(measureGroup);
+const sectionGuideGroup = new THREE.Group();
+scene.add(sectionGuideGroup);
+const clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
+
+const standardMaterial = new THREE.MeshStandardMaterial({
+  color: new THREE.Color('gray'),
+  metalness: 0.12,
+  roughness: 0.55,
+  side: THREE.DoubleSide
+});
+const normalMaterial = new THREE.MeshNormalMaterial({
+  side: THREE.DoubleSide,
+  flatShading: false
+});
+const edgeMaterial = new THREE.LineBasicMaterial({ color: new THREE.Color('gray') });
+
+let useNormalMaterial = false;
+let edgesVisible = true;
+let modelMesh = null;
+let modelEdges = null;
+let modelGeometry = null;
+let edgesGeometry = null;
+let grid = null;
+
+// STLs are loaded in raw model space (no centering translation), so this
+// offset stays zero. Keep the helpers explicit so any future centering step
+// preserves model-space Pin Note coordinates.
+const modelOffset = new THREE.Vector3(0, 0, 0);
+const pinGroup = new THREE.Group();
+scene.add(pinGroup);
+const pinMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color('gray') });
+const pinSelectedMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color('gray') });
+let pinBadges = [];
+let pinSharedGeometry = null;
+const pinTempVec = new THREE.Vector3();
+const pinCamDir = new THREE.Vector3();
+const raycaster = new THREE.Raycaster();
+const pointerNdc = new THREE.Vector2();
+let pointerDownInfo = null;
+
+function modelPointToWorld(point) {
+  return new THREE.Vector3(
+    Number(point[0]) + modelOffset.x,
+    Number(point[1]) + modelOffset.y,
+    Number(point[2]) + modelOffset.z
+  );
+}
+
+function worldPointToModel(point) {
+  return new THREE.Vector3(
+    point.x - modelOffset.x,
+    point.y - modelOffset.y,
+    point.z - modelOffset.z
+  );
+}
+
+function activeMaterial() {
+  return useNormalMaterial ? normalMaterial : standardMaterial;
+}
+
+function rebuildGrid() {
+  if (grid) {
+    scene.remove(grid);
+    grid.geometry.dispose();
+    grid.material.dispose();
+    grid = null;
+  }
+  const accent = new THREE.Color(themeColor('accent', 'gray'));
+  const stroke = new THREE.Color(themeColor('stroke', 'gray'));
+  grid = new THREE.GridHelper(240, 24, accent, stroke);
+  grid.rotation.x = Math.PI / 2;
+  grid.position.z = -0.01;
+  if (grid.material) {
+    if (Array.isArray(grid.material)) {
+      grid.material.forEach(m => { m.transparent = true; m.opacity = 0.5; });
+    } else {
+      grid.material.transparent = true;
+      grid.material.opacity = 0.5;
+    }
+  }
+  scene.add(grid);
+}
+
+function disposeChildren(group) {
+  const children = group.children.slice();
+  for (const child of children) {
+    group.remove(child);
+    if (child.geometry) child.geometry.dispose();
+    if (child.material) {
+      const materials = Array.isArray(child.material) ? child.material : [child.material];
+      for (const material of materials) {
+        if (material && typeof material.dispose === 'function') material.dispose();
+      }
+    }
+  }
+}
+
+function currentPrinterProfile() {
+  return getPrinterProfile(state.printerProfileId);
+}
+
+function rebuildBed() {
+  disposeChildren(bedGroup);
+  const profile = currentPrinterProfile();
+  if (!profile || !Array.isArray(profile.size) || profile.size.length < 2) {
+    bedGroup.visible = false;
+    return;
+  }
+  bedGroup.visible = true;
+  const bedX = profile.size[0];
+  const bedY = profile.size[1];
+  const accent = new THREE.Color(themeColor('accent', 'gray'));
+  const stroke = new THREE.Color(themeColor('stroke', 'gray'));
+  const fit = evaluateBedFit(state.metrics && state.metrics.bbox, profile);
+
+  const perimeter = new THREE.LineLoop(
+    new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(-bedX / 2, -bedY / 2, 0),
+      new THREE.Vector3(bedX / 2, -bedY / 2, 0),
+      new THREE.Vector3(bedX / 2, bedY / 2, 0),
+      new THREE.Vector3(-bedX / 2, bedY / 2, 0)
+    ]),
+    new THREE.LineBasicMaterial({ color: accent, transparent: true, opacity: 0.85 })
+  );
+  bedGroup.add(perimeter);
+
+  const gridPositions = [];
+  const divisions = 10;
+  for (let index = 1; index < divisions; index += 1) {
+    const x = -bedX / 2 + (bedX * index) / divisions;
+    gridPositions.push(x, -bedY / 2, 0, x, bedY / 2, 0);
+    const y = -bedY / 2 + (bedY * index) / divisions;
+    gridPositions.push(-bedX / 2, y, 0, bedX / 2, y, 0);
+  }
+  const gridGeometry = new THREE.BufferGeometry();
+  gridGeometry.setAttribute('position', new THREE.Float32BufferAttribute(gridPositions, 3));
+  bedGroup.add(
+    new THREE.LineSegments(
+      gridGeometry,
+      new THREE.LineBasicMaterial({ color: stroke, transparent: true, opacity: 0.35 })
+    )
+  );
+
+  const arm = Math.min(bedX, bedY) * 0.08;
+  const crossGeometry = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(-arm, 0, 0),
+    new THREE.Vector3(arm, 0, 0),
+    new THREE.Vector3(0, -arm, 0),
+    new THREE.Vector3(0, arm, 0)
+  ]);
+  bedGroup.add(
+    new THREE.LineSegments(
+      crossGeometry,
+      new THREE.LineBasicMaterial({ color: stroke, transparent: true, opacity: 0.55 })
+    )
+  );
+
+  const center = fit.bedCenter || computeBedCenter(state.metrics && state.metrics.bbox, profile);
+  bedGroup.position.set(center[0], center[1], -0.02);
+}
+
+function refreshThemeColors() {
+  const accent = themeColor('accent', 'gray');
+  const stroke = themeColor('stroke', 'gray');
+  const destructive = themeColor('destructive', 'gray');
+  cubeMaterial.color.set(accent);
+  cubeEdges.material.color.set(stroke);
+  standardMaterial.color.set(accent);
+  edgeMaterial.color.set(stroke);
+  // Keep studio lighting neutral and bright in both themes so undersides and
+  // through-holes read cleanly against either background.
+  hemisphere.color.setRGB(1, 1, 1);
+  hemisphere.groundColor.setRGB(0.65, 0.65, 0.72);
+  directional.color.setRGB(1, 1, 1);
+  fillLight.color.setRGB(1, 1, 1);
+  pinMaterial.color.set(accent);
+  pinSelectedMaterial.color.set(destructive);
+  rebuildGrid();
+  rebuildBed();
+  if (state.sectionMode) updateSectionFromState();
+}
+
+function resize() {
+  const width = Math.max(1, viewport.clientWidth);
+  const height = Math.max(1, viewport.clientHeight);
+  renderer.setSize(width, height, false);
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+}
+
+function fitObject(object) {
+  const box = new THREE.Box3().setFromObject(object);
+  if (box.isEmpty()) return;
+  const center = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3());
+  const maxDim = Math.max(size.x, size.y, size.z, 1);
+  const distance = maxDim * 2.4;
+  const direction = new THREE.Vector3(1, -1.15, 0.85).normalize();
+  camera.position.copy(center).addScaledVector(direction, distance);
+  camera.near = Math.max(distance / 1000, 0.01);
+  camera.far = Math.max(distance * 100, 1000);
+  camera.updateProjectionMatrix();
+  controls.target.copy(center);
+  controls.update();
+}
+
+function fitView() {
+  if (modelGroup.visible) {
+    fitObject(modelGroup);
+  } else {
+    fitObject(demoGroup);
+  }
+}
+
+function setMaterialMode(normalMode) {
+  useNormalMaterial = normalMode;
+  if (modelMesh) modelMesh.material = activeMaterial();
+  btnMaterial.textContent = normalMode ? 'Material: Normal' : 'Material: Standard';
+  btnMaterial.classList.toggle('active', normalMode);
+}
+
+function setEdgesVisible(visible) {
+  edgesVisible = visible;
+  if (modelEdges) modelEdges.visible = visible;
+  btnEdges.classList.toggle('active', visible);
+}
+
+function disposeModelGeometry() {
+  if (modelMesh) {
+    modelGroup.remove(modelMesh);
+    modelMesh = null;
+  }
+  if (modelEdges) {
+    modelGroup.remove(modelEdges);
+    modelEdges = null;
+  }
+  if (edgesGeometry) {
+    edgesGeometry.dispose();
+    edgesGeometry = null;
+  }
+  if (modelGeometry) {
+    modelGeometry.dispose();
+    modelGeometry = null;
+  }
+}
+
+function base64ToArrayBuffer(base64) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+const stlLoader = new STLLoader();
+
+function loadModelGeometryFromBase64(base64, { autoFrame }) {
+  const buffer = base64ToArrayBuffer(base64);
+  const geometry = stlLoader.parse(buffer);
+  geometry.computeVertexNormals();
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  disposeModelGeometry();
+  modelGeometry = geometry;
+  edgesGeometry = new THREE.EdgesGeometry(geometry, 30);
+  modelMesh = new THREE.Mesh(geometry, activeMaterial());
+  modelGroup.add(modelMesh);
+  modelEdges = new THREE.LineSegments(edgesGeometry, edgeMaterial);
+  modelEdges.visible = edgesVisible;
+  modelGroup.add(modelEdges);
+  modelGroup.visible = true;
+  demoGroup.visible = false;
+  if (autoFrame) fitView();
+  rebuildPinMarkers();
+}
+
+// ── Viewer state ────────────────────────────────────────────────────────────
+
+const state = {
+  design: null,
+  readonly: false,
+  designReadonly: false,
+  scadSaved: '',
+  params: [],
+  values: {},
+  savedValues: {},
+  metrics: null,
+  paramPanelOpen: true,
+  autoApply: false,
+  hasPreviewOverride: false,
+  busy: false,
+  pinMode: false,
+  measureMode: false,
+  measurePoints: [],
+  sectionMode: false,
+  sectionAxis: 'z',
+  sectionSlider: 500,
+  sectionFlipped: false,
+  notes: [],
+  selectedNoteId: null,
+  pinFormPoint: null,
+  printerProfileId: 'a1-p1s-x1c',
+  printerOverride: false,
+  currentStlBase64: null,
+  currentStlFilename: null,
+  versions: [],
+  currentVersion: null,
+  previewingVersion: null,
+  historyOpen: true
+};
+
+const localNotesByDesign = new Map();
+let autoApplyTimer = 0;
+let renderInFlight = false;
+let queuedPreviewParams = null;
+let renderGeneration = 0;
+
+function cloneValues(values) {
+  const copy = {};
+  for (const [key, value] of Object.entries(values || {})) copy[key] = value;
+  return copy;
+}
+
+function valuesFromParams(params) {
+  const values = {};
+  for (const param of params || []) {
+    if (param && typeof param.name === 'string') {
+      values[param.name] = param.value;
+    }
+  }
+  return values;
+}
+
+function valuesEqual(a, b) {
+  if (typeof a === 'number' && typeof b === 'number') {
+    return Math.abs(a - b) < 1e-9;
+  }
+  return a === b;
+}
+
+function getChangedNames() {
+  const changed = [];
+  for (const param of state.params) {
+    const name = param.name;
+    if (!valuesEqual(state.values[name], state.savedValues[name])) {
+      changed.push(name);
+    }
+  }
+  return changed;
+}
+
+function updateDirtyUi() {
+  const changed = getChangedNames();
+  const sourceDirty = sourceEditor.value !== state.scadSaved;
+  const dirty = changed.length > 0 || sourceDirty;
+  dirtyBadge.textContent = changed.length > 0 ? `Modified vs saved (${changed.length})` : 'Modified vs saved';
+  dirtyBadge.classList.toggle('visible', dirty);
+  for (const row of paramForm.querySelectorAll('.param-row')) {
+    const name = row.dataset.param;
+    row.classList.toggle('changed', changed.includes(name));
+  }
+  updateActionButtons();
+  emitDirty();
+}
+
+function isVersionPreviewing() {
+  return Boolean(state.previewingVersion);
+}
+
+function isEditingLocked() {
+  return Boolean(state.designReadonly || state.previewingVersion);
+}
+
+function updateActionButtons() {
+  const previewing = isVersionPreviewing();
+  const locked = isEditingLocked();
+  state.readonly = Boolean(state.designReadonly);
+  btnApply.disabled = !state.design || previewing;
+  btnSave.disabled = !state.design || locked || state.busy;
+  btnReset.disabled = !state.design || previewing;
+  btnSourceSave.disabled = !state.design || locked || state.busy;
+  btnSourceRevert.disabled = previewing || sourceEditor.value === state.scadSaved;
+  btnSourceCopy.disabled = !state.design || !state.designReadonly || state.busy;
+  autoApplyToggle.disabled = previewing;
+  for (const el of paramForm.querySelectorAll('input, select')) {
+    el.disabled = previewing;
+  }
+  btnPin.disabled = !state.design;
+  btnMeasure.disabled = !state.design;
+  btnSection.disabled = !state.design;
+  btnAskHermes.disabled = !state.design;
+  btnSlicePrint.disabled = !state.design;
+  btnExportStl.disabled = !state.currentStlBase64;
+  btnExportPng.disabled = !state.design;
+  btnVersionRestore.disabled = !previewing || state.busy;
+  btnVersionBack.disabled = !previewing || state.busy;
+  paramHint.textContent = previewing
+    ? 'Previewing a saved version (read-only) — restore to edit or go back.'
+    : 'Bundled example is read-only — copy it to your workspace to save changes.';
+  paramHint.classList.toggle('visible', locked);
+  sourceReadonlyHint.classList.toggle('visible', Boolean(state.designReadonly && !previewing));
+  sourceEditor.readOnly = locked;
+}
+
+function fmtNumber(value, digits = 2) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  const fixed = value.toFixed(digits);
+  return fixed.replace(/\.?0+$/, '') || '0';
+}
+
+function updateMetrics(metrics) {
+  state.metrics = metrics || null;
+  refreshBedAndFit();
+}
+
+function setTab(tab) {
+  const sourceVisible = tab === 'source';
+  sourcePane.classList.toggle('visible', sourceVisible);
+  tabModel.classList.toggle('active', !sourceVisible);
+  tabSource.classList.toggle('active', sourceVisible);
+  if (!sourceVisible) {
+    resize();
+  }
+}
+
+function setParamPanelOpen(open) {
+  state.paramPanelOpen = open;
+  paramPanel.classList.toggle('collapsed', !open);
+  btnParamsToggle.classList.toggle('active', open);
+  resize();
+}
+
+function setDesignLabel() {
+  if (!state.design) {
+    designLabel.textContent = 'No design selected';
+    return;
+  }
+  if (state.previewingVersion) {
+    designLabel.textContent = `${state.design} · ${state.previewingVersion.label} (read-only)`;
+    return;
+  }
+  designLabel.textContent = state.designReadonly ? `${state.design} · read-only` : state.design;
+}
+
+function setSourceStatus(text) {
+  sourceStatus.textContent = text || '';
+}
+
+function applyDesignSource(info) {
+  state.designReadonly = Boolean(info.readonly);
+  state.readonly = state.designReadonly;
+  state.scadSaved = typeof info.scad === 'string' ? info.scad : '';
+  sourceEditor.value = state.scadSaved;
+  state.params = Array.isArray(info.params) ? info.params : [];
+  state.values = valuesFromParams(state.params);
+  state.savedValues = cloneValues(state.values);
+  setDesignLabel();
+  setSourceStatus('');
+  rebuildParamPanel();
+  updateDirtyUi();
+  updateActionButtons();
+}
+
+function friendlyError(err) {
+  if (!err) return 'Unknown error';
+  const message = typeof err.message === 'string' && err.message.trim() ? err.message : 'Request failed.';
+  return message;
+}
+
+// ── Parameter panel ─────────────────────────────────────────────────────────
+
+function parseNumberInput(raw, fallback) {
+  if (raw === '' || raw === null || raw === undefined || String(raw).trim() === '') return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function syncParamControl(name, value) {
+  const row = paramForm.querySelector(`.param-row[data-param="${name}"]`);
+  if (!row) return;
+  const numberInput = row.querySelector('input[type="number"]');
+  const rangeInput = row.querySelector('input[type="range"]');
+  const textInput = row.querySelector('input[type="text"]');
+  const selectInput = row.querySelector('select');
+  const checkbox = row.querySelector('input[type="checkbox"]');
+  if (checkbox) {
+    checkbox.checked = Boolean(value);
+    const boolState = row.querySelector('.param-bool-state');
+    if (boolState) boolState.textContent = value ? 'on' : 'off';
+  }
+  if (selectInput) selectInput.value = String(value);
+  if (numberInput && document.activeElement !== numberInput) {
+    numberInput.value = String(value);
+  }
+  if (rangeInput) rangeInput.value = String(value);
+  if (textInput && document.activeElement !== textInput) {
+    textInput.value = String(value);
+  }
+}
+
+function scheduleAutoApply() {
+  if (!state.autoApply) return;
+  if (autoApplyTimer) window.clearTimeout(autoApplyTimer);
+  autoApplyTimer = window.setTimeout(() => {
+    autoApplyTimer = 0;
+    if (!state.autoApply || !state.design) return;
+    if (getChangedNames().length === 0 && !state.hasPreviewOverride) return;
+    requestPreview(cloneValues(state.values));
+  }, 400);
+}
+
+function updateParamValue(name, value) {
+  if (isVersionPreviewing()) return;
+  state.values[name] = value;
+  syncParamControl(name, value);
+  updateDirtyUi();
+  scheduleAutoApply();
+}
+
+function optionValueToTyped(raw, param) {
+  if (param.type === 'number') {
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : raw;
+  }
+  if (param.type === 'boolean') return raw === 'true';
+  return raw;
+}
+
+function buildParamRow(param) {
+  const name = param.name;
+  const current = name in state.values ? state.values[name] : param.value;
+  const row = document.createElement('div');
+  row.className = 'param-row';
+  row.dataset.param = name;
+
+  const labelLine = document.createElement('div');
+  labelLine.className = 'param-label-line';
+  const label = document.createElement('span');
+  label.className = 'param-label';
+  label.textContent = name;
+  label.title = param.comment || name;
+  labelLine.appendChild(label);
+  if (param.unit) {
+    const unit = document.createElement('span');
+    unit.className = 'param-unit';
+    unit.textContent = `(${param.unit})`;
+    labelLine.appendChild(unit);
+  }
+  const dot = document.createElement('span');
+  dot.className = 'param-dirty-dot';
+  dot.title = 'Modified vs saved';
+  labelLine.appendChild(dot);
+  row.appendChild(labelLine);
+
+  const controls = document.createElement('div');
+  controls.className = 'param-controls';
+
+  if (Array.isArray(param.options) && param.options.length > 0) {
+    const select = document.createElement('select');
+    select.title = param.comment || name;
+    const optionStrings = param.options.map(option => String(option));
+    if (!optionStrings.includes(String(current))) {
+      optionStrings.unshift(String(current));
+    }
+    for (const option of optionStrings) {
+      const el = document.createElement('option');
+      el.value = option;
+      el.textContent = option;
+      select.appendChild(el);
+    }
+    select.value = String(current);
+    select.addEventListener('change', () => {
+      updateParamValue(name, optionValueToTyped(select.value, param));
+    });
+    controls.appendChild(select);
+  } else if (param.type === 'boolean') {
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = Boolean(current);
+    checkbox.title = param.comment || name;
+    checkbox.addEventListener('change', () => {
+      updateParamValue(name, checkbox.checked);
+    });
+    controls.appendChild(checkbox);
+    const stateLabel = document.createElement('span');
+    stateLabel.className = 'param-unit param-bool-state';
+    stateLabel.textContent = current ? 'on' : 'off';
+    checkbox.addEventListener('change', () => {
+      stateLabel.textContent = checkbox.checked ? 'on' : 'off';
+    });
+    controls.appendChild(stateLabel);
+  } else if (param.type === 'number') {
+    const hasRange = typeof param.min === 'number' && typeof param.max === 'number';
+    const step =
+      typeof param.step === 'number'
+        ? param.step
+        : hasRange && Number.isInteger(param.min) && Number.isInteger(param.max)
+          ? 1
+          : 'any';
+    let rangeInput = null;
+    if (hasRange) {
+      rangeInput = document.createElement('input');
+      rangeInput.type = 'range';
+      rangeInput.min = String(param.min);
+      rangeInput.max = String(param.max);
+      rangeInput.step = String(step === 'any' ? (param.max - param.min) / 100 || 0.01 : step);
+      rangeInput.value = String(current);
+      rangeInput.title = param.comment || name;
+      controls.appendChild(rangeInput);
+    }
+    const numberInput = document.createElement('input');
+    numberInput.type = 'number';
+    numberInput.step = String(step);
+    if (hasRange) {
+      numberInput.min = String(param.min);
+      numberInput.max = String(param.max);
+    }
+    numberInput.value = String(current);
+    numberInput.title = param.comment || name;
+    if (rangeInput) {
+      rangeInput.addEventListener('input', () => {
+        const value = parseNumberInput(rangeInput.value, current);
+        numberInput.value = String(value);
+        updateParamValue(name, value);
+      });
+      rangeInput.addEventListener('change', () => {
+        const value = parseNumberInput(rangeInput.value, current);
+        numberInput.value = String(value);
+        updateParamValue(name, value);
+      });
+    }
+    numberInput.addEventListener('input', () => {
+      const value = parseNumberInput(numberInput.value, null);
+      if (value === null) return;
+      if (rangeInput) rangeInput.value = String(value);
+      updateParamValue(name, value);
+    });
+    numberInput.addEventListener('change', () => {
+      const value = parseNumberInput(numberInput.value, null);
+      if (value === null) {
+        numberInput.value = String(state.values[name]);
+        return;
+      }
+      if (rangeInput) rangeInput.value = String(value);
+      updateParamValue(name, value);
+    });
+    controls.appendChild(numberInput);
+  } else {
+    const textInput = document.createElement('input');
+    textInput.type = 'text';
+    textInput.value = String(current);
+    textInput.title = param.comment || name;
+    textInput.addEventListener('input', () => {
+      updateParamValue(name, textInput.value);
+    });
+    controls.appendChild(textInput);
+  }
+
+  row.appendChild(controls);
+  if (param.comment) {
+    const comment = document.createElement('div');
+    comment.className = 'param-comment';
+    comment.textContent = param.comment;
+    comment.title = param.comment;
+    row.appendChild(comment);
+  }
+  return row;
+}
+
+function rebuildParamPanel() {
+  paramForm.textContent = '';
+  if (!Array.isArray(state.params) || state.params.length === 0) {
+    paramEmpty.style.display = 'block';
+    updateDirtyUi();
+    return;
+  }
+  paramEmpty.style.display = 'none';
+  const groups = new Map();
+  for (const param of state.params) {
+    const section = param.section || 'Parameters';
+    if (!groups.has(section)) groups.set(section, []);
+    groups.get(section).push(param);
+  }
+  for (const [section, params] of groups.entries()) {
+    const group = document.createElement('div');
+    group.className = 'param-section';
+    const title = document.createElement('div');
+    title.className = 'param-section-title';
+    title.textContent = section;
+    group.appendChild(title);
+    for (const param of params) {
+      group.appendChild(buildParamRow(param));
+    }
+    paramForm.appendChild(group);
+  }
+  updateDirtyUi();
+}
+
+// ── Build plate, measurement, section plane, export, history ────────────────
+
+function persistPrinterProfile(printer) {
+  if (EMBEDDED) {
+    window.parent.postMessage(
+      { source: 'bambu-viewer', type: 'printer-profile', printer },
+      '*'
+    );
+    return;
+  }
+  try {
+    window.localStorage.setItem('bambu-lab.printer-profile', printer);
+  } catch (_err) {
+    // Opaque origins and locked-down browsers can reject localStorage.
+  }
+}
+
+function readStandalonePrinterOverride() {
+  try {
+    const value = window.localStorage.getItem('bambu-lab.printer-profile');
+    return typeof value === 'string' ? value : '';
+  } catch (_err) {
+    return '';
+  }
+}
+
+function setPrinterProfile(rawId, { persist = false, manual = false } = {}) {
+  const normalized = normalizePrinterModel(rawId);
+  const profile = getPrinterProfile(normalized);
+  state.printerProfileId = profile.id;
+  if (manual) state.printerOverride = true;
+  if (printerSelect) printerSelect.value = profile.id;
+  if (persist) persistPrinterProfile(profile.id);
+  refreshBedAndFit();
+}
+
+function applyHostDefaultPrinter(raw) {
+  if (state.printerOverride) return;
+  const normalized = normalizePrinterModel(raw);
+  if (state.printerProfileId === normalized) {
+    if (printerSelect) printerSelect.value = normalized;
+    return;
+  }
+  setPrinterProfile(normalized, { persist: false, manual: false });
+}
+
+function refreshBedAndFit() {
+  rebuildBed();
+  updateHud();
+  if (state.sectionMode) updateSectionFromState();
+}
+
+function updateHud() {
+  const metrics = state.metrics;
+  let base = modelGroup.visible ? 'Model loaded' : 'Demo cube';
+  if (metrics && metrics.bbox) {
+    const size = metrics.bbox.size || [0, 0, 0];
+    const dims = size.map(value => fmtNumber(value)).join(' × ');
+    const tris = typeof metrics.triangles === 'number' ? metrics.triangles : 0;
+    const volume = fmtNumber(metrics.volume || 0, 1);
+    const watertight = metrics.watertight ? 'watertight' : 'open';
+    base = `${dims} mm · ${tris} tris · ${volume} mm³ · ${watertight}`;
+  }
+  const profile = currentPrinterProfile();
+  let suffix = '';
+  let danger = false;
+  if (profile && profile.size && metrics && metrics.bbox) {
+    const fit = evaluateBedFit(metrics.bbox, profile);
+    const parts = [fit.summary];
+    if (!fit.fits) danger = true;
+    if (fit.belowBed) {
+      danger = true;
+      parts.push('Z < 0');
+    }
+    suffix = ` · ${parts.join(' · ')}`;
+  }
+  hud.textContent = `${base}${suffix}`;
+  hud.classList.toggle('danger', danger);
+}
+
+function sceneBBox() {
+  const target = modelGroup.visible ? modelGroup : demoGroup;
+  const box = new THREE.Box3().setFromObject(target);
+  if (box.isEmpty()) return null;
+  return {
+    min: box.min.toArray(),
+    max: box.max.toArray(),
+    size: box.getSize(new THREE.Vector3()).toArray()
+  };
+}
+
+function applyCameraPreset(preset) {
+  const bbox = sceneBBox();
+  if (!bbox) return;
+  const pose = cameraPresetPose(bbox, preset);
+  camera.position.set(pose.position[0], pose.position[1], pose.position[2]);
+  camera.near = pose.near;
+  camera.far = pose.far;
+  camera.updateProjectionMatrix();
+  controls.target.set(pose.target[0], pose.target[1], pose.target[2]);
+  controls.update();
+}
+
+function measurePointRadius() {
+  return Math.max(pinRadius() * 0.85, 0.05);
+}
+
+function drawMeasurePoint(point, color, radius) {
+  const material = new THREE.MeshBasicMaterial({
+    color,
+    depthTest: false,
+    depthWrite: false
+  });
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 16, 12), material);
+  mesh.position.set(point[0], point[1], point[2]);
+  mesh.renderOrder = 999;
+  measureGroup.add(mesh);
+}
+
+function drawMeasureLine(p1, p2, color) {
+  const geometry = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(p1[0], p1[1], p1[2]),
+    new THREE.Vector3(p2[0], p2[1], p2[2])
+  ]);
+  const material = new THREE.LineBasicMaterial({
+    color,
+    depthTest: false,
+    depthWrite: false,
+    transparent: true
+  });
+  const line = new THREE.Line(geometry, material);
+  line.renderOrder = 999;
+  measureGroup.add(line);
+}
+
+function clearMeasurement() {
+  state.measurePoints = [];
+  disposeChildren(measureGroup);
+  measureOverlay.classList.remove('visible');
+  measureOverlayText.textContent = '';
+}
+
+function handleMeasureClick(modelPoint) {
+  const point = modelPoint && typeof modelPoint.toArray === 'function'
+    ? modelPoint.toArray().map(Number)
+    : [Number(modelPoint?.[0]) || 0, Number(modelPoint?.[1]) || 0, Number(modelPoint?.[2]) || 0];
+  if (state.measurePoints.length >= 2) {
+    disposeChildren(measureGroup);
+    state.measurePoints = [];
+  }
+  state.measurePoints.push(point);
+  disposeChildren(measureGroup);
+  const accent = new THREE.Color(themeColor('accent', 'gray'));
+  const radius = measurePointRadius();
+  if (state.measurePoints.length === 1) {
+    drawMeasurePoint(point, accent, radius);
+    measureOverlayText.textContent = `Point A (${fmtNumber(point[0], 1)}, ${fmtNumber(point[1], 1)}, ${fmtNumber(point[2], 1)}) — pick point B`;
+    measureOverlay.classList.add('visible');
+    return;
+  }
+  const measurement = computeMeasurement(state.measurePoints[0], state.measurePoints[1]);
+  drawMeasurePoint(measurement.p1, accent, radius * 1.1);
+  drawMeasurePoint(measurement.p2, accent, radius * 1.1);
+  drawMeasureLine(measurement.p1, measurement.p2, accent);
+  measureOverlayText.textContent = measurement.label;
+  measureOverlay.classList.add('visible');
+}
+
+function setPinMode(active) {
+  state.pinMode = Boolean(active);
+  if (state.pinMode && state.measureMode) {
+    state.measureMode = false;
+    btnMeasure.classList.remove('active');
+    clearMeasurement();
+  }
+  btnPin.classList.toggle('active', state.pinMode);
+}
+
+function setMeasureMode(active) {
+  state.measureMode = Boolean(active);
+  if (state.measureMode && state.pinMode) {
+    state.pinMode = false;
+    btnPin.classList.remove('active');
+  }
+  btnMeasure.classList.toggle('active', state.measureMode);
+  if (!state.measureMode) clearMeasurement();
+}
+
+function applyClippingMaterials(active) {
+  const planes = active ? [clipPlane] : [];
+  standardMaterial.clippingPlanes = planes;
+  normalMaterial.clippingPlanes = planes;
+  edgeMaterial.clippingPlanes = planes;
+  standardMaterial.needsUpdate = true;
+  normalMaterial.needsUpdate = true;
+  edgeMaterial.needsUpdate = true;
+}
+
+function syncSectionUi() {
+  sectionOverlay.classList.toggle('visible', Boolean(state.sectionMode));
+  btnSection.classList.toggle('active', Boolean(state.sectionMode));
+  sectionSlider.value = String(state.sectionSlider);
+  btnSectionFlip.classList.toggle('active', Boolean(state.sectionFlipped));
+  for (const button of sectionAxisButtons) {
+    button.classList.toggle('active', button.dataset.sectionAxis === state.sectionAxis);
+  }
+}
+
+function updateSectionFromState() {
+  if (!state.sectionMode) {
+    applyClippingMaterials(false);
+    disposeChildren(sectionGuideGroup);
+    return;
+  }
+  syncSectionUi();
+  const bbox = state.metrics && state.metrics.bbox;
+  const axis = state.sectionAxis;
+  if (
+    !bbox ||
+    !Array.isArray(bbox.min) ||
+    !Array.isArray(bbox.max) ||
+    bbox.min.length < 3 ||
+    bbox.max.length < 3
+  ) {
+    applyClippingMaterials(false);
+    disposeChildren(sectionGuideGroup);
+    sectionReadout.textContent = `${axis.toUpperCase()} = —`;
+    return;
+  }
+  const bounds = sectionPlaneBounds(bbox, axis);
+  const sliderFraction = Math.max(0, Math.min(1000, Number(state.sectionSlider) || 0)) / 1000;
+  const position = bounds.min + sliderFraction * bounds.span;
+  const equation = sectionPlaneEquation(axis, position, state.sectionFlipped);
+  clipPlane.normal.set(equation.normal[0], equation.normal[1], equation.normal[2]);
+  clipPlane.constant = equation.constant;
+  applyClippingMaterials(true);
+  sectionReadout.textContent = `${axis.toUpperCase()} = ${fmtNumber(position, 1)} mm`;
+
+  disposeChildren(sectionGuideGroup);
+  const min = bbox.min.map(Number);
+  const max = bbox.max.map(Number);
+  const size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+  const center = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+  let width = Math.max(size[0], 0.1);
+  let height = Math.max(size[1], 0.1);
+  const guidePosition = [center[0], center[1], position];
+  const guideRotation = [0, 0, 0];
+  if (axis === 'x') {
+    width = Math.max(size[2], 0.1);
+    height = Math.max(size[1], 0.1);
+    guidePosition.splice(0, 3, position, center[1], center[2]);
+    guideRotation[1] = Math.PI / 2;
+  } else if (axis === 'y') {
+    width = Math.max(size[0], 0.1);
+    height = Math.max(size[2], 0.1);
+    guidePosition.splice(0, 3, center[0], position, center[2]);
+    guideRotation[0] = Math.PI / 2;
+  }
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(width, height),
+    new THREE.MeshBasicMaterial({
+      color: themeColor('accent', 'gray'),
+      transparent: true,
+      opacity: 0.08,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      clippingPlanes: []
+    })
+  );
+  mesh.position.set(guidePosition[0], guidePosition[1], guidePosition[2]);
+  mesh.rotation.set(guideRotation[0], guideRotation[1], guideRotation[2]);
+  sectionGuideGroup.add(mesh);
+  const border = new THREE.LineSegments(
+    new THREE.EdgesGeometry(mesh.geometry),
+    new THREE.LineBasicMaterial({
+      color: themeColor('accent', 'gray'),
+      transparent: true,
+      opacity: 0.65,
+      clippingPlanes: []
+    })
+  );
+  border.position.copy(mesh.position);
+  border.rotation.copy(mesh.rotation);
+  sectionGuideGroup.add(border);
+}
+
+function setSectionMode(active) {
+  state.sectionMode = Boolean(active);
+  if (!state.sectionMode) {
+    applyClippingMaterials(false);
+    disposeChildren(sectionGuideGroup);
+    sectionOverlay.classList.remove('visible');
+    btnSection.classList.remove('active');
+    return;
+  }
+  renderer.localClippingEnabled = true;
+  syncSectionUi();
+  updateSectionFromState();
+}
+
+function rememberStl(base64, filename) {
+  state.currentStlBase64 = typeof base64 === 'string' && base64 ? base64 : null;
+  state.currentStlFilename = typeof filename === 'string' && filename ? filename : null;
+  updateActionButtons();
+}
+
+function triggerDownload(url, filename) {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
+function downloadCurrentStl() {
+  if (!state.currentStlBase64) return;
+  const buffer = base64ToArrayBuffer(state.currentStlBase64);
+  const blob = new Blob([buffer], { type: 'application/sla' });
+  const url = URL.createObjectURL(blob);
+  const filename = state.currentStlFilename || `${state.design || 'model'}.stl`;
+  triggerDownload(url, filename);
+  window.setTimeout(() => {
+    try {
+      URL.revokeObjectURL(url);
+    } catch (_err) {
+      // Revocation is best-effort.
+    }
+  }, 1000);
+}
+
+function snapshotPng() {
+  renderer.render(scene, camera);
+  const source = renderer.domElement;
+  const output = document.createElement('canvas');
+  output.width = source.width;
+  output.height = source.height;
+  const context = output.getContext('2d');
+  if (!context) return;
+  const bodyBg = getComputedStyle(document.body).backgroundColor;
+  context.fillStyle =
+    bodyBg && bodyBg !== 'rgba(0, 0, 0, 0)' && bodyBg !== 'transparent'
+      ? bodyBg
+      : themeColor('background', 'Canvas');
+  context.fillRect(0, 0, output.width, output.height);
+  context.drawImage(source, 0, 0);
+  let dataUrl = '';
+  try {
+    dataUrl = output.toDataURL('image/png');
+  } catch (_err) {
+    return;
+  }
+  if (!dataUrl) return;
+  triggerDownload(dataUrl, `${state.design || 'model'}-snapshot.png`);
+}
+
+async function handleSlicePrint() {
+  if (!state.design) return;
+  const profile = currentPrinterProfile();
+  const printer = {
+    id: profile.id,
+    label: profile.label,
+    shortLabel: profile.shortLabel,
+    size: profile.size
+  };
+  const fit = evaluateBedFit(state.metrics && state.metrics.bbox, profile);
+  const changed = changedParamEntries();
+  const block = formatSlicePrintBlock({
+    design: state.design,
+    printer,
+    metrics: state.metrics,
+    fit,
+    changed,
+    readonly: state.readonly
+  });
+  if (EMBEDDED) {
+    window.parent.postMessage(
+      {
+        source: 'bambu-viewer',
+        type: 'slice-print',
+        block,
+        design: state.design,
+        printer,
+        metrics: state.metrics,
+        fit,
+        changed
+      },
+      '*'
+    );
+    return;
+  }
+  let copied = false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(block);
+      copied = true;
+    }
+  } catch (_err) {
+    copied = false;
+  }
+  askReadoutText.textContent = copied ? `${block}\n\n(copied to clipboard)` : block;
+  askReadout.classList.add('visible');
+}
+
+function closePopovers() {
+  for (const [button, popover] of [
+    [btnViewMenu, viewPopover],
+    [btnExportMenu, exportPopover]
+  ]) {
+    popover.classList.remove('visible');
+    button.setAttribute('aria-expanded', 'false');
+  }
+}
+
+function togglePopover(button, popover) {
+  const wasOpen = popover.classList.contains('visible');
+  closePopovers();
+  if (!wasOpen) {
+    popover.classList.add('visible');
+    button.setAttribute('aria-expanded', 'true');
+  }
+}
+
+function showVersionBanner(label) {
+  versionBannerText.textContent = `Previewing ${label} (read-only)`;
+  versionBanner.classList.add('visible');
+}
+
+function hideVersionBanner() {
+  versionBanner.classList.remove('visible');
+  versionBannerText.textContent = '';
+}
+
+function isCurrentVersion(currentVersion, versionId) {
+  if (currentVersion === null || currentVersion === undefined) return false;
+  const cur = String(currentVersion);
+  const vid = String(versionId);
+  if (cur === vid) return true;
+  return /^\d+$/.test(cur) && /^\d+$/.test(vid) && Number(cur) === Number(vid);
+}
+
+function rebuildHistoryPanel() {
+  const versions = Array.isArray(state.versions) ? state.versions : [];
+  if (versions.length === 0) {
+    historySection.style.display = 'none';
+    historyList.textContent = '';
+    return;
+  }
+  historySection.style.display = 'block';
+  historyCount.textContent = String(versions.length);
+  historyToggle.setAttribute('aria-expanded', String(Boolean(state.historyOpen)));
+  historyList.style.display = state.historyOpen ? 'flex' : 'none';
+  historyList.textContent = '';
+  for (const version of versions) {
+    if (!version || typeof version !== 'object' || typeof version.id !== 'string') continue;
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'history-row';
+    const isPreviewing =
+      state.previewingVersion && state.previewingVersion.id === version.id;
+    const isCurrent = isCurrentVersion(state.currentVersion, version.id);
+    row.classList.toggle('previewing', Boolean(isPreviewing));
+    row.classList.toggle('current', isCurrent);
+    const title = document.createElement('span');
+    title.className = 'history-row-title';
+    title.textContent = version.label || `v${version.id}`;
+    row.appendChild(title);
+    const metaParts = [];
+    if (version.timestamp) metaParts.push(String(version.timestamp));
+    if (version.source) metaParts.push(String(version.source));
+    if (version.note) metaParts.push(String(version.note));
+    if (isCurrent) metaParts.push('current');
+    if (metaParts.length > 0) {
+      const meta = document.createElement('span');
+      meta.className = 'history-row-meta';
+      meta.textContent = metaParts.join(' · ');
+      row.appendChild(meta);
+    }
+    row.title = metaParts.join(' · ') || String(version.id);
+    row.addEventListener('click', () => previewVersion(version));
+    historyList.appendChild(row);
+  }
+}
+
+async function previewVersion(version) {
+  if (!state.design || !version || typeof version.id !== 'string' || !version.id || state.busy) {
+    return;
+  }
+  const designName = state.design;
+  const versionId = version.id;
+  const label = version.label || `v${versionId}`;
+  state.busy = true;
+  updateActionButtons();
+  showLoading(`Loading ${label}…`);
+  try {
+    const result = await api('version-preview', { name: designName, versionId });
+    if (state.design !== designName) return;
+    state.previewingVersion = { id: versionId, label };
+    state.hasPreviewOverride = false;
+    if (typeof result.scad === 'string') {
+      state.scadSaved = result.scad;
+      sourceEditor.value = result.scad;
+    }
+    if (Array.isArray(result.params)) {
+      state.params = result.params;
+      state.values = valuesFromParams(result.params);
+      state.savedValues = cloneValues(state.values);
+    }
+    rebuildParamPanel();
+    setDesignLabel();
+    if (result.stl_base64) {
+      loadModelGeometryFromBase64(result.stl_base64, { autoFrame: false });
+      rememberStl(result.stl_base64, `${designName}-${versionId}.stl`);
+    }
+    updateMetrics(result.metrics || result);
+    setSourceStatus(`Previewing ${label} (read-only)`);
+    showVersionBanner(label);
+    hideBanner();
+    updateDirtyUi();
+    updateActionButtons();
+    emitStatus('ready', {
+      design: designName,
+      readonly: isEditingLocked(),
+      metrics: result.metrics || null
+    });
+  } catch (err) {
+    if (state.design === designName) showBanner(friendlyError(err));
+  } finally {
+    state.busy = false;
+    updateActionButtons();
+    hideLoading();
+    rebuildHistoryPanel();
+  }
+}
+
+function backToCurrent() {
+  if (!state.design || state.busy) return;
+  state.previewingVersion = null;
+  hideVersionBanner();
+  loadDesign(state.design, { autoFrame: false });
+}
+
+async function restorePreviewedVersion() {
+  if (!state.design || !state.previewingVersion || state.busy) return;
+  const designName = state.design;
+  const versionId = state.previewingVersion.id;
+  state.busy = true;
+  updateActionButtons();
+  showLoading(`Restoring ${versionId}…`);
+  try {
+    const result = await api('version-restore', { name: designName, versionId });
+    if (state.design !== designName) return;
+    state.previewingVersion = null;
+    hideVersionBanner();
+    await loadDesign(designName, { autoFrame: false });
+    setSourceStatus(`Restored ${versionId}`);
+    emitStatus('ready', {
+      design: designName,
+      readonly: state.readonly,
+      metrics: result.metrics || state.metrics
+    });
+  } catch (err) {
+    const message = friendlyError(err);
+    showBanner(message);
+    const body = err.body && typeof err.body === 'object' ? err.body : {};
+    if (body.scad_saved && state.design === designName) {
+      state.previewingVersion = null;
+      hideVersionBanner();
+      await loadDesign(designName, { autoFrame: false });
+      showBanner(message);
+    }
+  } finally {
+    state.busy = false;
+    updateActionButtons();
+    hideLoading();
+    rebuildHistoryPanel();
+  }
+}
+
+// ── Pin notes and 3D markers ────────────────────────────────────────────────
+
+function clearPinMarkers() {
+  while (pinGroup.children.length > 0) {
+    pinGroup.remove(pinGroup.children[pinGroup.children.length - 1]);
+  }
+  if (pinSharedGeometry) {
+    pinSharedGeometry.dispose();
+    pinSharedGeometry = null;
+  }
+  pinMarkersContainer.textContent = '';
+  pinBadges = [];
+}
+
+function pinRadius() {
+  const sphere = modelGeometry && modelGeometry.boundingSphere;
+  const scale =
+    sphere && Number.isFinite(sphere.radius) && sphere.radius > 0 ? sphere.radius : 10;
+  return Math.max(scale * 0.03, 0.08);
+}
+
+function rebuildPinMarkers() {
+  clearPinMarkers();
+  if (!Array.isArray(state.notes) || state.notes.length === 0) return;
+  if (!modelMesh || !modelGroup.visible) return;
+  const validNotes = [];
+  state.notes.forEach((note, index) => {
+    if (!note || !Array.isArray(note.point) || note.point.length !== 3) return;
+    const values = note.point.map(value => Number(value));
+    if (!values.every(value => Number.isFinite(value))) return;
+    validNotes.push({ note, index, values });
+  });
+  if (validNotes.length === 0) return;
+  pinSharedGeometry = new THREE.SphereGeometry(pinRadius(), 16, 12);
+  validNotes.forEach(({ note, index, values }) => {
+    const world = modelPointToWorld(values);
+    const selected = Boolean(note.id && note.id === state.selectedNoteId);
+    const mesh = new THREE.Mesh(pinSharedGeometry, selected ? pinSelectedMaterial : pinMaterial);
+    mesh.position.copy(world);
+    mesh.userData.noteId = note.id || '';
+    mesh.scale.setScalar(selected ? 1.3 : 1);
+    pinGroup.add(mesh);
+    const badge = document.createElement('button');
+    badge.type = 'button';
+    badge.className = 'pin-badge';
+    badge.textContent = String(index + 1);
+    badge.title = typeof note.text === 'string' ? note.text : '';
+    badge.addEventListener('click', event => {
+      event.stopPropagation();
+      selectNote(note.id);
+    });
+    pinMarkersContainer.appendChild(badge);
+    pinBadges.push({ el: badge, noteId: note.id || '', world });
+  });
+}
+
+function syncPinSelection() {
+  for (const mesh of pinGroup.children) {
+    const selected = Boolean(mesh.userData.noteId && mesh.userData.noteId === state.selectedNoteId);
+    mesh.material = selected ? pinSelectedMaterial : pinMaterial;
+    mesh.scale.setScalar(selected ? 1.3 : 1);
+  }
+  for (const entry of pinBadges) {
+    entry.el.classList.toggle('selected', Boolean(entry.noteId) && entry.noteId === state.selectedNoteId);
+  }
+}
+
+function rebuildNotesList() {
+  notesList.textContent = '';
+  const notes = Array.isArray(state.notes) ? state.notes : [];
+  notesCount.textContent = notes.length > 0 ? `(${notes.length})` : '';
+  if (notes.length === 0) {
+    const empty = document.createElement('div');
+    empty.id = 'notes-empty';
+    empty.textContent = 'No pin notes yet. Enable Pin or Shift+Click a point on the model.';
+    notesList.appendChild(empty);
+    return;
+  }
+  notes.forEach((note, index) => {
+    if (!note || typeof note !== 'object') return;
+    const row = document.createElement('div');
+    row.className = 'note-row';
+    row.classList.toggle('selected', Boolean(note.id) && note.id === state.selectedNoteId);
+    row.dataset.noteId = note.id || '';
+    const head = document.createElement('div');
+    head.className = 'note-row-head';
+    const idx = document.createElement('span');
+    idx.className = 'note-row-index';
+    idx.textContent = `#${index + 1}`;
+    head.appendChild(idx);
+    const coords = document.createElement('span');
+    coords.className = 'note-row-coords';
+    const point = Array.isArray(note.point) ? note.point : [];
+    coords.textContent = `(${point.map(value => fmtNumber(Number(value), 1)).join(', ')})`;
+    head.appendChild(coords);
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'note-row-delete';
+    del.title = 'Delete note';
+    del.textContent = '×';
+    del.addEventListener('click', event => {
+      event.stopPropagation();
+      deleteNote(note.id);
+    });
+    head.appendChild(del);
+    row.appendChild(head);
+    const text = document.createElement('div');
+    text.className = 'note-row-text';
+    text.textContent = typeof note.text === 'string' ? note.text : '';
+    row.appendChild(text);
+    if (note.unsaved) {
+      const unsaved = document.createElement('div');
+      unsaved.className = 'note-row-unsaved';
+      unsaved.textContent = '(unsaved — copy to workspace to persist)';
+      row.appendChild(unsaved);
+    }
+    row.addEventListener('click', () => selectNote(note.id));
+    notesList.appendChild(row);
+  });
+}
+
+function selectNote(noteId) {
+  const exists = (state.notes || []).some(note => note && note.id === noteId);
+  state.selectedNoteId = exists ? noteId : null;
+  syncPinSelection();
+  rebuildNotesList();
+}
+
+function afterNotesChanged() {
+  rebuildPinMarkers();
+  rebuildNotesList();
+  syncPinSelection();
+}
+
+function openPinForm(modelPoint) {
+  if (!state.design) return;
+  const rounded = modelPoint.toArray().map(value => Math.round(Number(value) * 1000) / 1000);
+  if (!rounded.every(value => Number.isFinite(value))) return;
+  state.pinFormPoint = rounded;
+  pinFormCoords.textContent = `(${rounded.map(value => fmtNumber(value, 2)).join(', ')})`;
+  pinFormInput.value = '';
+  pinFormHint.textContent = state.readonly
+    ? 'Read-only design — note kept in this session (unsaved — copy to workspace to persist).'
+    : '';
+  pinFormHint.classList.toggle('visible', Boolean(state.readonly));
+  pinForm.classList.add('visible');
+  window.setTimeout(() => pinFormInput.focus(), 0);
+}
+
+function closePinForm() {
+  state.pinFormPoint = null;
+  pinForm.classList.remove('visible');
+  pinFormInput.value = '';
+  pinFormHint.classList.remove('visible');
+  pinFormHint.textContent = '';
+}
+
+async function savePinForm() {
+  if (!state.design || !state.pinFormPoint) return;
+  const text = pinFormInput.value.trim();
+  if (!text) {
+    pinFormInput.focus();
+    return;
+  }
+  const designName = state.design;
+  const point = state.pinFormPoint.slice();
+  btnPinSave.disabled = true;
+  try {
+    if (state.readonly) {
+      const list = localNotesByDesign.get(designName) || [];
+      const note = {
+        id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        point,
+        text,
+        author: 'user',
+        created: new Date().toISOString(),
+        unsaved: true
+      };
+      list.push(note);
+      localNotesByDesign.set(designName, list);
+      if (state.design === designName) {
+        state.notes = [...(Array.isArray(state.notes) ? state.notes : []), note];
+        state.selectedNoteId = note.id;
+        afterNotesChanged();
+      }
+    } else {
+      const result = await api('notes-add', {
+        name: designName,
+        point,
+        text,
+        author: 'user'
+      });
+      if (state.design !== designName) return;
+      state.notes = Array.isArray(result.notes)
+        ? result.notes
+        : result.note
+          ? [...(state.notes || []), result.note]
+          : state.notes || [];
+      state.selectedNoteId = result.note && result.note.id ? result.note.id : null;
+      afterNotesChanged();
+    }
+    closePinForm();
+  } catch (err) {
+    showBanner(friendlyError(err));
+  } finally {
+    btnPinSave.disabled = false;
+  }
+}
+
+async function deleteNote(noteId) {
+  if (!state.design || !noteId) return;
+  const designName = state.design;
+  if (state.readonly) {
+    const list = (localNotesByDesign.get(designName) || []).filter(
+      note => note && note.id !== noteId
+    );
+    if (list.length > 0) localNotesByDesign.set(designName, list);
+    else localNotesByDesign.delete(designName);
+    state.notes = (state.notes || []).filter(note => note && note.id !== noteId);
+    if (state.selectedNoteId === noteId) state.selectedNoteId = null;
+    afterNotesChanged();
+    return;
+  }
+  try {
+    const result = await api('notes-delete', { name: designName, noteId });
+    if (state.design !== designName) return;
+    state.notes = Array.isArray(result.notes)
+      ? result.notes
+      : (state.notes || []).filter(note => note && note.id !== noteId);
+    if (state.selectedNoteId === noteId) state.selectedNoteId = null;
+    afterNotesChanged();
+  } catch (err) {
+    showBanner(friendlyError(err));
+  }
+}
+
+function changedParamEntries() {
+  const entries = [];
+  for (const param of state.params) {
+    const name = param.name;
+    if (!valuesEqual(state.values[name], state.savedValues[name])) {
+      entries.push({ name, value: state.values[name], saved: state.savedValues[name] });
+    }
+  }
+  return entries;
+}
+
+function getSelectedNote() {
+  if (!state.selectedNoteId) return null;
+  return (state.notes || []).find(note => note && note.id === state.selectedNoteId) || null;
+}
+
+function formatAskValue(value) {
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (value === undefined || value === null) return '—';
+  return String(value);
+}
+
+function formatStandaloneAskBlock(payload) {
+  const lines = ['[3D model tweak request]'];
+  const changed =
+    payload.params && Array.isArray(payload.params.changed) ? payload.params.changed : [];
+  let designLine = `design: ${payload.design || 'unknown'}`;
+  if (changed.length > 0) {
+    const parts = changed.map(
+      entry => `${entry.name}=${formatAskValue(entry.value)} (was ${formatAskValue(entry.saved)})`
+    );
+    designLine += ` · params: ${parts.join(', ')}`;
+  }
+  lines.push(designLine);
+  const notes =
+    payload.note && typeof payload.note === 'object'
+      ? [payload.note]
+      : Array.isArray(payload.notes)
+        ? payload.notes
+        : [];
+  for (const note of notes) {
+    if (!note || !Array.isArray(note.point) || note.point.length !== 3) continue;
+    const coords = note.point
+      .map(value => {
+        const number = Number(value);
+        return Number.isFinite(number) ? number.toFixed(1) : '0.0';
+      })
+      .join(', ');
+    const text =
+      typeof note.text === 'string'
+        ? note.text.replace(/\s+/g, ' ').replace(/"/g, '\\"')
+        : '';
+    lines.push(`note at point (${coords}): "${text}"`);
+  }
+  return lines.join('\n');
+}
+
+async function handleAskHermes() {
+  if (!state.design) return;
+  const payload = {
+    source: 'bambu-viewer',
+    type: 'ask',
+    design: state.design,
+    readonly: state.readonly,
+    params: {
+      changed: changedParamEntries(),
+      current: cloneValues(state.values),
+      saved: cloneValues(state.savedValues)
+    },
+    note: getSelectedNote(),
+    notes: Array.isArray(state.notes) ? state.notes : []
+  };
+  if (EMBEDDED) {
+    window.parent.postMessage(payload, '*');
+    return;
+  }
+  const block = formatStandaloneAskBlock(payload);
+  let copied = false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(block);
+      copied = true;
+    }
+  } catch (_err) {
+    copied = false;
+  }
+  askReadoutText.textContent = copied ? `${block}\n\n(copied to clipboard)` : block;
+  askReadout.classList.add('visible');
+}
+
+// ── Render, save, source actions ────────────────────────────────────────────
+
+async function runPreview(params, designName, generation) {
+  renderInFlight = true;
+  showLoading('Rendering…');
+  emitStatus('rendering', { design: designName });
+  let ok = false;
+  try {
+    const result = await api('apply', { design: designName, params });
+    if (generation !== renderGeneration || state.design !== designName) return;
+    loadModelGeometryFromBase64(result.stl_base64, { autoFrame: false });
+    rememberStl(result.stl_base64, `${designName}.stl`);
+    updateMetrics(result.metrics || result);
+    state.hasPreviewOverride = state.params.some(
+      param => param.name in params && !valuesEqual(params[param.name], state.savedValues[param.name])
+    );
+    hideBanner();
+    ok = true;
+    emitStatus('ready', {
+      design: designName,
+      readonly: state.readonly,
+      metrics: result.metrics || null
+    });
+  } catch (err) {
+    if (generation !== renderGeneration || state.design !== designName) return;
+    const message = friendlyError(err);
+    showBanner(message);
+    emitStatus('error', { design: designName, message });
+  } finally {
+    renderInFlight = false;
+    if (generation === renderGeneration) hideLoading();
+  }
+  return ok;
+}
+
+async function requestPreview(params) {
+  if (!state.design || isVersionPreviewing()) return;
+  if (autoApplyTimer) {
+    window.clearTimeout(autoApplyTimer);
+    autoApplyTimer = 0;
+  }
+  if (renderInFlight) {
+    queuedPreviewParams = cloneValues(params);
+    emitStatus('queued', { design: state.design });
+    return;
+  }
+  const designName = state.design;
+  const generation = renderGeneration;
+  let current = cloneValues(params);
+  while (current) {
+    if (generation !== renderGeneration || state.design !== designName) {
+      queuedPreviewParams = null;
+      return;
+    }
+    await runPreview(current, designName, generation);
+    if (generation !== renderGeneration || state.design !== designName) {
+      queuedPreviewParams = null;
+      return;
+    }
+    current = queuedPreviewParams;
+    queuedPreviewParams = null;
+  }
+}
+
+function applySaveSuccess(result) {
+  if (typeof result.scad === 'string') {
+    state.scadSaved = result.scad;
+    sourceEditor.value = result.scad;
+  }
+  if (Array.isArray(result.params)) {
+    state.params = result.params;
+    state.values = valuesFromParams(result.params);
+    state.savedValues = cloneValues(state.values);
+  }
+  if (result.stl_base64) {
+    loadModelGeometryFromBase64(result.stl_base64, { autoFrame: false });
+    rememberStl(
+      result.stl_base64,
+      (result.model_meta && result.model_meta.filename) || `${state.design || 'model'}.stl`
+    );
+  }
+  state.hasPreviewOverride = false;
+  if (Array.isArray(result.versions)) {
+    state.versions = result.versions.slice();
+    if (result.current_version !== undefined) {
+      state.currentVersion = result.current_version;
+    }
+    rebuildHistoryPanel();
+  }
+  updateMetrics(result.metrics || result);
+  setDesignLabel();
+  rebuildParamPanel();
+  updateDirtyUi();
+  updateActionButtons();
+  hideBanner();
+}
+
+function adoptSavedScadOnError(scad, params) {
+  state.scadSaved = scad;
+  if (Array.isArray(params)) {
+    state.params = params;
+    state.values = valuesFromParams(params);
+    state.savedValues = cloneValues(state.values);
+    rebuildParamPanel();
+  }
+  updateDirtyUi();
+  updateActionButtons();
+}
+
+async function saveDesign() {
+  if (!state.design || state.readonly || state.busy) return;
+  state.busy = true;
+  updateActionButtons();
+  showLoading('Saving…');
+  emitStatus('saving', { design: state.design });
+  try {
+    const result = await api('save', {
+      design: state.design,
+      params: cloneValues(state.values)
+    });
+    applySaveSuccess(result);
+    setSourceStatus('Saved');
+    emitStatus('ready', {
+      design: state.design,
+      readonly: state.readonly,
+      metrics: result.metrics || null
+    });
+  } catch (err) {
+    const message = friendlyError(err);
+    showBanner(message);
+    emitStatus('error', { design: state.design, message });
+    const body = err.body && typeof err.body === 'object' ? err.body : {};
+    if (body.scad_saved && typeof state.design === 'string') {
+      // Backend saved the rewritten .scad before a render failure; sync source
+      // and parameter defaults without replacing the last valid 3D mesh.
+      try {
+        const info = await api('design-source', { name: state.design });
+        state.scadSaved = typeof info.scad === 'string' ? info.scad : state.scadSaved;
+        sourceEditor.value = state.scadSaved;
+        if (Array.isArray(info.params)) {
+          state.params = info.params;
+          state.values = valuesFromParams(info.params);
+          state.savedValues = cloneValues(state.values);
+          rebuildParamPanel();
+        }
+        updateDirtyUi();
+        updateActionButtons();
+      } catch (_sourceErr) {
+        // Keep the previous source/params if the refresh also fails.
+      }
+    }
+  } finally {
+    state.busy = false;
+    updateActionButtons();
+    hideLoading();
+  }
+}
+
+async function saveSource() {
+  if (!state.design || state.readonly || state.busy) return;
+  const scad = sourceEditor.value;
+  state.busy = true;
+  updateActionButtons();
+  showLoading('Rendering source…');
+  emitStatus('saving', { design: state.design });
+  try {
+    const result = await api('save-source', { design: state.design, scad });
+    applySaveSuccess(result);
+    setSourceStatus('Saved & rendered');
+    emitStatus('ready', {
+      design: state.design,
+      readonly: state.readonly,
+      metrics: result.metrics || null
+    });
+  } catch (err) {
+    const message = friendlyError(err);
+    showBanner(message);
+    setSourceStatus('Render failed');
+    emitStatus('error', { design: state.design, message });
+    const body = err.body && typeof err.body === 'object' ? err.body : {};
+    if (body.scad_saved) {
+      adoptSavedScadOnError(scad, body.params);
+    }
+  } finally {
+    state.busy = false;
+    updateActionButtons();
+    hideLoading();
+  }
+}
+
+function resetParams() {
+  if (!state.design) return;
+  const hadParamChanges = getChangedNames().length > 0;
+  state.values = cloneValues(state.savedValues);
+  rebuildParamPanel();
+  updateDirtyUi();
+  updateActionButtons();
+  hideBanner();
+  if (hadParamChanges) {
+    requestPreview(cloneValues(state.values));
+  }
+}
+
+function revertSource() {
+  sourceEditor.value = state.scadSaved;
+  setSourceStatus('');
+  updateDirtyUi();
+  updateActionButtons();
+  hideBanner();
+}
+
+async function copyExampleFromViewer() {
+  if (!state.design || state.busy) return;
+  state.busy = true;
+  updateActionButtons();
+  showLoading('Copying…');
+  try {
+    await api('copy-example', { name: state.design });
+    await loadDesign(state.design, { autoFrame: false });
+  } catch (err) {
+    showBanner(friendlyError(err));
+  } finally {
+    state.busy = false;
+    updateActionButtons();
+    hideLoading();
+  }
+}
+
+// ── Design loading ──────────────────────────────────────────────────────────
+
+async function loadDesign(name, { autoFrame = true } = {}) {
+  if (!name) {
+    emptyHint.textContent = 'No designs available.';
+    emptyHint.classList.add('visible');
+    return;
+  }
+  const switching = state.design !== name;
+  state.design = name;
+  state.previewingVersion = null;
+  state.versions = [];
+  state.currentVersion = null;
+  hideVersionBanner();
+  rebuildHistoryPanel();
+  if (switching) {
+    state.notes = [];
+    state.selectedNoteId = null;
+    afterNotesChanged();
+    clearMeasurement();
+    rememberStl(null, null);
+  }
+  renderGeneration += 1;
+  queuedPreviewParams = null;
+  state.hasPreviewOverride = false;
+  if (autoApplyTimer) {
+    window.clearTimeout(autoApplyTimer);
+    autoApplyTimer = 0;
+  }
+  setDesignLabel();
+  showLoading('Loading…');
+  showBanner('');
+  setSourceStatus('');
+  closePinForm();
+  emitStatus('loading', { design: name });
+  emptyHint.classList.remove('visible');
+
+  const results = await Promise.allSettled([
+    api('design-source', { name }),
+    api('model', { name, autoRender: true }),
+    api('notes-list', { name }),
+    api('versions-list', { name })
+  ]);
+  const sourceResult = results[0];
+  const modelResult = results[1];
+  const notesResult = results[2];
+  const versionsResult = results[3];
+
+  if (state.design !== name) return;
+
+  if (sourceResult.status === 'fulfilled') {
+    applyDesignSource(sourceResult.value);
+  } else {
+    state.designReadonly = false;
+    state.readonly = false;
+    state.scadSaved = '';
+    sourceEditor.value = '';
+    state.params = [];
+    state.values = {};
+    state.savedValues = {};
+    rebuildParamPanel();
+    updateDirtyUi();
+    updateActionButtons();
+    setDesignLabel();
+  }
+
+  if (modelResult.status === 'fulfilled') {
+    const data = modelResult.value;
+    state.designReadonly = Boolean(data.readonly);
+    state.readonly = state.designReadonly;
+    setDesignLabel();
+    updateActionButtons();
+    try {
+      loadModelGeometryFromBase64(data.stl_base64, {
+        autoFrame: autoFrame || switching
+      });
+      rememberStl(data.stl_base64, data.filename || `${name}.stl`);
+      updateMetrics(data.metrics || data);
+      hideBanner();
+      emitStatus('ready', {
+        design: name,
+        readonly: state.readonly,
+        metrics: data.metrics || null
+      });
+    } catch (err) {
+      rememberStl(null, null);
+      showBanner(`Unable to parse STL: ${err && err.message ? err.message : 'unknown error'}`);
+      emitStatus('error', { design: name, message: 'Unable to parse STL' });
+    }
+  } else {
+    rememberStl(null, null);
+    const err = modelResult.reason || {};
+    const message = friendlyError(err);
+    showBanner(message);
+    updateMetrics(null);
+    emitStatus('error', { design: name, message });
+  }
+
+  let noteValues = [];
+  if (notesResult.status === 'fulfilled') {
+    const notePayload =
+      notesResult.value && typeof notesResult.value === 'object' ? notesResult.value : {};
+    noteValues = Array.isArray(notePayload.notes) ? notePayload.notes.slice() : [];
+    const notesReadonly =
+      typeof notePayload.readonly === 'boolean' ? notePayload.readonly : state.readonly;
+    const localNotes = localNotesByDesign.get(name) || [];
+    if (notesReadonly) {
+      state.notes = [...noteValues, ...localNotes];
+    } else if (localNotes.length > 0) {
+      const remainingLocal = [];
+      for (const localNote of localNotes) {
+        if (
+          !localNote ||
+          !Array.isArray(localNote.point) ||
+          localNote.point.length !== 3 ||
+          typeof localNote.text !== 'string'
+        ) {
+          continue;
+        }
+        try {
+          const added = await api('notes-add', {
+            name,
+            point: localNote.point,
+            text: localNote.text,
+            author: typeof localNote.author === 'string' ? localNote.author : 'user'
+          });
+          if (state.design !== name) return;
+          if (added && Array.isArray(added.notes)) noteValues = added.notes;
+        } catch (_err) {
+          remainingLocal.push(localNote);
+        }
+      }
+      if (remainingLocal.length > 0) localNotesByDesign.set(name, remainingLocal);
+      else localNotesByDesign.delete(name);
+      state.notes =
+        remainingLocal.length > 0
+          ? [...noteValues, ...remainingLocal.map(note => ({ ...note, unsaved: true }))]
+          : noteValues;
+    } else {
+      state.notes = noteValues;
+    }
+  } else {
+    const localNotes = localNotesByDesign.get(name) || [];
+    state.notes = state.readonly ? [...localNotes] : [];
+  }
+  if (state.design !== name) return;
+  if (
+    state.selectedNoteId &&
+    !state.notes.some(note => note && note.id === state.selectedNoteId)
+  ) {
+    state.selectedNoteId = null;
+  }
+  afterNotesChanged();
+
+  if (versionsResult.status === 'fulfilled') {
+    const payload =
+      versionsResult.value && typeof versionsResult.value === 'object'
+        ? versionsResult.value
+        : {};
+    state.versions = Array.isArray(payload.versions) ? payload.versions.slice() : [];
+    state.currentVersion =
+      payload.current_version !== undefined ? payload.current_version : null;
+  } else {
+    state.versions = [];
+    state.currentVersion = null;
+  }
+  rebuildHistoryPanel();
+
+  if (sourceResult.status === 'rejected' && modelResult.status !== 'fulfilled') {
+    const srcErr = sourceResult.reason || {};
+    if (srcErr.message && !modelResult.reason?.message) {
+      showBanner(srcErr.message);
+    }
+  }
+  hideLoading();
+  updateActionButtons();
+}
+
+function handleResponse(data) {
+  const entry = pending.get(data.id);
+  if (!entry) return;
+  pending.delete(data.id);
+  window.clearTimeout(entry.timer);
+  if (data.ok) {
+    entry.resolve(data.data);
+  } else {
+    const errPayload = data.error && typeof data.error === 'object' ? data.error : data;
+    entry.reject(makeError(errPayload));
+  }
+}
+
+function handleHostMessage(data) {
+  if (data.type === 'response') {
+    handleResponse(data);
+    return;
+  }
+  if (data.type === 'config') {
+    if (typeof data.defaultPrinter === 'string') {
+      applyHostDefaultPrinter(data.defaultPrinter);
+    }
+    return;
+  }
+  if (data.type === 'theme') {
+    applyThemeVars(data.vars);
+    const mode = data.mode === 'light' ? 'light' : 'dark';
+    root.dataset.mode = mode;
+    root.style.colorScheme = mode;
+    refreshThemeColors();
+    return;
+  }
+  if (data.type === 'design') {
+    if (typeof data.defaultPrinter === 'string') {
+      applyHostDefaultPrinter(data.defaultPrinter);
+    }
+    if (data.design) {
+      if (data.compact === true) setParamPanelOpen(false);
+      loadDesign(data.design, { autoFrame: true });
+    } else {
+      state.design = null;
+      state.designReadonly = false;
+      state.readonly = false;
+      state.notes = [];
+      state.selectedNoteId = null;
+      state.versions = [];
+      state.currentVersion = null;
+      state.previewingVersion = null;
+      rememberStl(null, null);
+      hideVersionBanner();
+      rebuildHistoryPanel();
+      afterNotesChanged();
+      setDesignLabel();
+      updateActionButtons();
+      emptyHint.textContent = 'No designs available.';
+      emptyHint.classList.add('visible');
+    }
+    return;
+  }
+  if (data.type === 'reload') {
+    if (data.design || state.design) {
+      loadDesign(data.design || state.design, { autoFrame: false });
+    }
+  }
+}
+
+window.addEventListener('message', (event) => {
+  if (!EMBEDDED || event.source !== window.parent) return;
+  const data = event.data;
+  if (!data || typeof data !== 'object') return;
+  if (data.source !== 'bambu-host') return;
+  handleHostMessage(data);
+});
+
+const resizeObserver = new ResizeObserver(() => resize());
+resizeObserver.observe(viewport);
+
+function updatePinBadgePositions() {
+  if (pinBadges.length === 0) return;
+  const visiblePane = !sourcePane.classList.contains('visible');
+  if (!visiblePane) {
+    for (const entry of pinBadges) entry.el.classList.add('hidden');
+    return;
+  }
+  const width = Math.max(1, viewport.clientWidth);
+  const height = Math.max(1, viewport.clientHeight);
+  camera.getWorldDirection(pinCamDir);
+  for (const entry of pinBadges) {
+    pinTempVec.copy(entry.world).sub(camera.position);
+    const inFront = pinTempVec.dot(pinCamDir) > 0;
+    pinTempVec.copy(entry.world).project(camera);
+    const visible =
+      inFront &&
+      pinTempVec.z >= -1 &&
+      pinTempVec.z <= 1 &&
+      Math.abs(pinTempVec.x) <= 1.05 &&
+      Math.abs(pinTempVec.y) <= 1.05;
+    if (!visible) {
+      entry.el.classList.add('hidden');
+      continue;
+    }
+    entry.el.classList.remove('hidden');
+    entry.el.style.left = `${(pinTempVec.x * 0.5 + 0.5) * width}px`;
+    entry.el.style.top = `${(-pinTempVec.y * 0.5 + 0.5) * height}px`;
+  }
+}
+
+const clock = new THREE.Clock();
+function animate() {
+  const delta = Math.min(clock.getDelta(), 0.05);
+  if (demoGroup.visible) {
+    demoGroup.rotation.z += delta * 0.55;
+    demoGroup.rotation.y += delta * 0.25;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+  updatePinBadgePositions();
+  requestAnimationFrame(animate);
+}
+
+renderer.domElement.addEventListener('pointerdown', event => {
+  if (event.button !== 0) {
+    pointerDownInfo = null;
+    return;
+  }
+  pointerDownInfo = {
+    x: event.clientX,
+    y: event.clientY,
+    shiftKey: Boolean(event.shiftKey)
+  };
+});
+
+renderer.domElement.addEventListener('pointerup', event => {
+  if (!pointerDownInfo || event.button !== 0) {
+    pointerDownInfo = null;
+    return;
+  }
+  const wasShift = pointerDownInfo.shiftKey || Boolean(event.shiftKey);
+  const distance = Math.hypot(event.clientX - pointerDownInfo.x, event.clientY - pointerDownInfo.y);
+  pointerDownInfo = null;
+  if (distance > 5) return;
+  if (!state.pinMode && !wasShift && !state.measureMode) return;
+  if (!state.design || !modelMesh || !modelGroup.visible) return;
+  const rect = renderer.domElement.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  pointerNdc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+  pointerNdc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointerNdc, camera);
+  const hits = raycaster.intersectObject(modelMesh, false);
+  if (hits.length === 0) return;
+  const modelPoint = worldPointToModel(hits[0].point);
+  if (wasShift || state.pinMode) {
+    openPinForm(modelPoint);
+    return;
+  }
+  if (state.measureMode) {
+    handleMeasureClick(modelPoint);
+  }
+});
+
+btnPin.addEventListener('click', () => setPinMode(!state.pinMode));
+btnMeasure.addEventListener('click', () => setMeasureMode(!state.measureMode));
+btnMeasureClear.addEventListener('click', () => clearMeasurement());
+btnPinSave.addEventListener('click', () => savePinForm());
+btnPinCancel.addEventListener('click', () => closePinForm());
+pinFormInput.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    closePinForm();
+    return;
+  }
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    savePinForm();
+  }
+});
+btnAskHermes.addEventListener('click', () => handleAskHermes());
+btnSlicePrint.addEventListener('click', () => handleSlicePrint());
+btnAskReadoutClose.addEventListener('click', () => askReadout.classList.remove('visible'));
+
+btnViewMenu.addEventListener('click', () => togglePopover(btnViewMenu, viewPopover));
+btnExportMenu.addEventListener('click', () => togglePopover(btnExportMenu, exportPopover));
+btnFit.addEventListener('click', () => {
+  fitView();
+  closePopovers();
+});
+for (const button of viewPresetButtons) {
+  button.addEventListener('click', () => {
+    applyCameraPreset(button.dataset.viewPreset);
+    closePopovers();
+  });
+}
+btnExportStl.addEventListener('click', () => {
+  downloadCurrentStl();
+  closePopovers();
+});
+btnExportPng.addEventListener('click', () => {
+  snapshotPng();
+  closePopovers();
+});
+printerSelect.addEventListener('change', () => {
+  setPrinterProfile(printerSelect.value, { persist: true, manual: true });
+});
+document.addEventListener('click', event => {
+  const target = event.target;
+  if (!target) return;
+  if (
+    viewPopover.contains(target) ||
+    btnViewMenu.contains(target) ||
+    exportPopover.contains(target) ||
+    btnExportMenu.contains(target)
+  ) {
+    return;
+  }
+  closePopovers();
+});
+
+btnSection.addEventListener('click', () => setSectionMode(!state.sectionMode));
+sectionSlider.addEventListener('input', () => {
+  state.sectionSlider = Number(sectionSlider.value) || 0;
+  updateSectionFromState();
+});
+for (const button of sectionAxisButtons) {
+  button.addEventListener('click', () => {
+    const axis = button.dataset.sectionAxis;
+    if (axis === 'z' || axis === 'x' || axis === 'y') {
+      state.sectionAxis = axis;
+      syncSectionUi();
+      updateSectionFromState();
+    }
+  });
+}
+btnSectionFlip.addEventListener('click', () => {
+  state.sectionFlipped = !state.sectionFlipped;
+  syncSectionUi();
+  updateSectionFromState();
+});
+btnSectionReset.addEventListener('click', () => {
+  state.sectionAxis = 'z';
+  state.sectionFlipped = false;
+  state.sectionSlider = 500;
+  syncSectionUi();
+  updateSectionFromState();
+});
+btnSectionClose.addEventListener('click', () => setSectionMode(false));
+
+historyToggle.addEventListener('click', () => {
+  state.historyOpen = !state.historyOpen;
+  rebuildHistoryPanel();
+});
+btnVersionRestore.addEventListener('click', () => restorePreviewedVersion());
+btnVersionBack.addEventListener('click', () => backToCurrent());
+
+const CAMERA_KEY_PRESETS = {
+  '1': 'iso',
+  '2': 'top',
+  '3': 'front',
+  '4': 'side'
+};
+
+window.addEventListener('keydown', event => {
+  const target = event.target;
+  const tag =
+    target && typeof target.tagName === 'string' ? target.tagName.toUpperCase() : '';
+  if (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    (target && target.isContentEditable)
+  ) {
+    return;
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const key = event.key;
+  const preset = CAMERA_KEY_PRESETS[key];
+  if (preset) {
+    applyCameraPreset(preset);
+    return;
+  }
+  if (key === 'f' || key === 'F') {
+    fitView();
+    return;
+  }
+  if (key === 'm' || key === 'M') {
+    setMeasureMode(!state.measureMode);
+    return;
+  }
+  if (key === 'x' || key === 'X') {
+    setSectionMode(!state.sectionMode);
+    return;
+  }
+  if (key === 'Escape') {
+    closePopovers();
+    closePinForm();
+    if (state.measureMode || state.measurePoints.length > 0) {
+      setMeasureMode(false);
+    }
+    if (state.sectionMode) {
+      setSectionMode(false);
+    }
+  }
+});
+
+renderer.domElement.addEventListener('dblclick', () => fitView());
+btnMaterial.addEventListener('click', () => setMaterialMode(!useNormalMaterial));
+btnEdges.addEventListener('click', () => setEdgesVisible(!edgesVisible));
+tabModel.addEventListener('click', () => setTab('model'));
+tabSource.addEventListener('click', () => setTab('source'));
+btnParamsToggle.addEventListener('click', () => setParamPanelOpen(!state.paramPanelOpen));
+autoApplyToggle.addEventListener('change', () => {
+  state.autoApply = autoApplyToggle.checked;
+  if (state.autoApply && getChangedNames().length > 0) scheduleAutoApply();
+});
+btnApply.addEventListener('click', () => requestPreview(cloneValues(state.values)));
+btnSave.addEventListener('click', () => saveDesign());
+btnReset.addEventListener('click', () => resetParams());
+btnSourceSave.addEventListener('click', () => saveSource());
+btnSourceRevert.addEventListener('click', () => revertSource());
+btnSourceCopy.addEventListener('click', () => copyExampleFromViewer());
+sourceEditor.addEventListener('input', () => {
+  updateDirtyUi();
+  updateActionButtons();
+});
+
+refreshThemeColors();
+resize();
+animate();
+rebuildParamPanel();
+
+async function boot() {
+  if (EMBEDDED) {
+    window.parent.postMessage({ source: 'bambu-viewer', type: 'ready' }, '*');
+    return;
+  }
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('compact') === '1') setParamPanelOpen(false);
+  let design = params.get('design');
+  let defaultPrinterFromHost = '';
+  try {
+    const result = await api('designs', {});
+    if (result && typeof result.default_printer === 'string') {
+      defaultPrinterFromHost = result.default_printer;
+    }
+    if (!design) {
+      const first = (result.designs || [])[0];
+      design = first ? first.name : null;
+    }
+  } catch (err) {
+    if (!design) {
+      showBanner(err && err.message ? err.message : 'Unable to list designs.');
+      return;
+    }
+  }
+  const storedOverride = readStandalonePrinterOverride();
+  if (storedOverride) {
+    state.printerOverride = true;
+    setPrinterProfile(storedOverride, { persist: false });
+  } else if (defaultPrinterFromHost) {
+    setPrinterProfile(defaultPrinterFromHost, { persist: false });
+  }
+  if (design) {
+    await loadDesign(design, { autoFrame: true });
+  } else {
+    emptyHint.textContent = 'No designs available.';
+    emptyHint.classList.add('visible');
+  }
+}
+
+boot();
+</script>
+</body>
+</html>
