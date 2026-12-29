@@ -74,8 +74,12 @@ workspace design live:
 - **Slice & Print**: inserts a structured `[Slice & print request]` block into the
   Hermes chat composer (design, active Build Plate, dimensions, volume, watertightness,
   bed fit, and warnings for unsaved parameter tweaks, non-watertight mesh, overflow, or
-  `Z < 0`). It never auto-sends. When such a request arrives, report the estimated
-  print time and filament usage and wait for explicit user go before starting a print.
+  `Z < 0`). It never auto-sends. When such a request arrives, if slicing requires running
+  headless Bambu Studio CLI on another machine (`terminal(device="user")`, helper
+  scripts, or cross-host file transfers), state upfront what will run and confirm first
+  (or offer the zero-command alternative: **Export ▾ → Download STL** into Bambu Studio
+  GUI). Always report estimated print time and filament usage and wait for explicit user
+  go before starting a print.
 
 After creating or updating a design (`create_design` / `update_design` /
 `export_design`), you can add a standalone paragraph to the reply:
@@ -116,10 +120,14 @@ text summary alongside it.
 4. **Slice.**
    - If a Bambu Studio CLI is installed where the MCP server runs (Desktop-on-the-same-PC
      setups): the MCP's `slice_stl` / `slice_with_template` work directly.
-   - Otherwise: the user slices in the Bambu Studio GUI (their profile, their click), or
-     you drive the **Bambu Studio CLI headless on the machine where Studio is installed**
-     — exact commands, profile paths, `result.json` fields and the Windows quoting
-     pitfall are in `references/slicing.md`.
+   - Otherwise (remote VPS + separate desktop): default to guiding the user to
+     **Export ▾ → Download STL** in the 3D pane and slice in the Bambu Studio GUI (their
+     profiles, their click, zero commands on their PC). Only drive the **Bambu Studio CLI
+     headless on the user's desktop** after stating upfront what will run (including any
+     temporary helper scripts or `.gcode.3mf` transfer between hosts) and getting
+     confirmation — then clean up temporary scripts and listeners afterwards. Exact
+     commands, profile paths, `result.json` fields, and CLI pitfalls are in
+     `references/slicing.md`.
    - Read-back the slice: `result.json` (`error_string`, `total_predication`,
      `filaments[].total_used_g`, `feature_type_times`) or `inspect_print_file`.
 5. **Print — only on explicit user go.** Never start, pause, stop, reheat or clear
@@ -148,6 +156,12 @@ text summary alongside it.
 
 ## Hard rules
 
+- **No surprise cross-machine scripts or transfer listeners.** Before running headless
+  Bambu Studio CLI on a separate desktop (`terminal(device="user")`), writing helper
+  scripts, or starting a temporary file-transfer server between hosts, tell the user
+  upfront what will run and confirm (and note that the user's Hermes approval mode —
+  e.g. Ask/Step-by-step vs. Smart — governs per-command execution). Clean up temporary
+  listeners and scripts afterwards.
 - **No unsupervised print actions.** Start/pause/stop/temperature/fans only with the
   user's go in this conversation. Reading status/camera/files is always fine.
 - **Secrets never in chat or `mcp.json`.** The access code goes in `~/.hermes/.env`

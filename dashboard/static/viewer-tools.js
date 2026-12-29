@@ -352,7 +352,7 @@ export function formatSlicePrintBlock(payload) {
   }
 
   lines.push(
-    'Before starting a print, report the estimated print time and filament usage, then wait for explicit user go (never auto-send or auto-start).'
+    'If slicing requires headless Bambu Studio CLI or helper scripts on another machine, state what will run and confirm first (or let me slice the downloaded STL in Bambu Studio GUI). Report estimated print time and filament usage, then wait for explicit user go before starting any print (never auto-send or auto-start).'
   )
   return lines.join('\n')
 }

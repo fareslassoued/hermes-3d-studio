@@ -250,6 +250,8 @@ test('formatSlicePrintBlock formats a complete clean request without warnings', 
   assert.match(block, /model: 100 × 80 × 20 mm · volume 1900000 mm³ · watertight/)
   assert.match(block, /bed fit: Fits A1\/P1S\/X1C \(256\)/)
   assert.doesNotMatch(block, /WARNING:/)
+  assert.match(block, /headless Bambu Studio CLI or helper scripts on another machine/)
+  assert.match(block, /state what will run and confirm first/)
   assert.match(block, /print time and filament usage/)
   assert.match(block, /wait for explicit user go/)
 })
