@@ -137,6 +137,58 @@ function encodeName(value) {
   return encodeURIComponent(typeof value === 'string' ? value : '')
 }
 
+const PRINTER_PROFILE_IDS = new Set(['a1-mini', 'a1-p1s-x1c', 'h2d', 'off'])
+
+function readStoredPrinterProfile(ctx) {
+  try {
+    const value =
+      ctx && ctx.storage && typeof ctx.storage.get === 'function'
+        ? ctx.storage.get('printerProfile', '')
+        : ''
+    return typeof value === 'string' && PRINTER_PROFILE_IDS.has(value) ? value : ''
+  } catch (_err) {
+    return ''
+  }
+}
+
+function storePrinterProfile(ctx, printer) {
+  if (typeof printer !== 'string' || !PRINTER_PROFILE_IDS.has(printer)) return false
+  try {
+    ctx?.storage?.set?.('printerProfile', printer)
+    return true
+  } catch (_err) {
+    return false
+  }
+}
+
+function insertComposerBlock(block, targetSessionId, successTitle, successMessage, emptyMessage) {
+  ;(async () => {
+    try {
+      const ok = await host.composer.insertText(targetSessionId, block, { mode: 'block' })
+      if (ok) {
+        host.composer.focus(targetSessionId)
+        host.notify({
+          kind: 'success',
+          title: successTitle,
+          message: successMessage
+        })
+      } else {
+        host.notify({
+          kind: 'warning',
+          title: 'No active chat composer',
+          message: emptyMessage
+        })
+      }
+    } catch (err) {
+      host.notify({
+        kind: 'error',
+        title: 'Unable to add to composer',
+        message: err && typeof err.message === 'string' ? err.message : 'Composer request failed.'
+      })
+    }
+  })()
+}
+
 function buildRestCall(action, payload) {
   const data = payload && typeof payload === 'object' ? payload : {}
   const name =
@@ -230,6 +282,25 @@ function buildRestCall(action, payload) {
     return {
       path: `/notes/${encodeName(name)}/${encodeURIComponent(noteId)}`,
       opts: { method: 'DELETE', timeoutMs: 30000 }
+    }
+  }
+  if (action === 'versions-list') {
+    return {
+      path: `/versions/${encodeName(name)}`,
+      opts: { timeoutMs: 30000 }
+    }
+  }
+  if (action === 'version-preview' || action === 'version-restore') {
+    const versionId =
+      typeof data.versionId === 'string'
+        ? data.versionId
+        : typeof data.version_id === 'string'
+          ? data.version_id
+          : ''
+    const suffix = action === 'version-preview' ? 'preview' : 'restore'
+    return {
+      path: `/versions/${encodeName(name)}/${encodeURIComponent(versionId)}/${suffix}`,
+      opts: { method: 'POST', timeoutMs: 70000 }
     }
   }
   throw new Error(`Unsupported action: ${String(action)}`)
@@ -520,9 +591,11 @@ function ViewerBridge({
   respectPaneVisibility = false,
   sessionId = null,
   reloadSignal = 0,
+  defaultPrinter = '',
   onStatus,
   onDirty,
-  onRefreshDesigns
+  onRefreshDesigns,
+  onPrinterProfile
 }) {
   const frameRef = useRef(null)
   const probeRef = useRef(null)
@@ -599,11 +672,20 @@ function ViewerBridge({
         source: 'bambu-host',
         type: 'design',
         design: name,
-        compact: compact === true
+        compact: compact === true,
+        defaultPrinter: typeof defaultPrinter === 'string' ? defaultPrinter : ''
       })
     },
-    [compact, postToFrame]
+    [compact, defaultPrinter, postToFrame]
   )
+
+  const postConfig = useCallback(() => {
+    postToFrame({
+      source: 'bambu-host',
+      type: 'config',
+      defaultPrinter: typeof defaultPrinter === 'string' ? defaultPrinter : ''
+    })
+  }, [defaultPrinter, postToFrame])
 
   const readMetaSignature = useCallback(
     async name => {
@@ -679,7 +761,8 @@ function ViewerBridge({
 
     if (data.type === 'ready') {
       readyRef.current = true
-      postTheme()
+      scheduleThemePost()
+      postConfig()
       if (designRef.current) postDesign(designRef.current)
       return
     }
@@ -702,42 +785,53 @@ function ViewerBridge({
       if (onDirty) onDirty(info)
       return
     }
+    if (data.type === 'printer-profile') {
+      const printer = typeof data.printer === 'string' ? data.printer : ''
+      if (PRINTER_PROFILE_IDS.has(printer)) {
+        storePrinterProfile(ctx, printer)
+        if (onPrinterProfile) onPrinterProfile(printer)
+      }
+      return
+    }
     if (data.type === 'ask') {
       const block = formatAskHermesBlock(data)
-      const targetSessionId = sessionId ?? null
-      ;(async () => {
-        try {
-          const ok = await host.composer.insertText(targetSessionId, block, { mode: 'block' })
-          if (ok) {
-            host.composer.focus(targetSessionId)
-            host.notify({
-              kind: 'success',
-              title: 'Added to chat composer',
-              message: 'Tweak request inserted — review and send it when ready.'
-            })
-          } else {
-            host.notify({
-              kind: 'warning',
-              title: 'No active chat composer',
-              message: 'Focus a chat composer and click Ask Hermes again.'
-            })
-          }
-        } catch (err) {
-          host.notify({
-            kind: 'error',
-            title: 'Unable to add to composer',
-            message:
-              err && typeof err.message === 'string' ? err.message : 'Composer request failed.'
-          })
-        }
-      })()
+      insertComposerBlock(
+        block,
+        sessionId ?? null,
+        'Added to chat composer',
+        'Tweak request inserted — review and send it when ready.',
+        'Focus a chat composer and click Ask Hermes again.'
+      )
+      return
+    }
+    if (data.type === 'slice-print') {
+      const block = typeof data.block === 'string' ? data.block : ''
+      if (!block.trim()) {
+        host.notify({
+          kind: 'error',
+          title: 'Unable to add to composer',
+          message: 'The slice request block was empty.'
+        })
+        return
+      }
+      insertComposerBlock(
+        block,
+        sessionId ?? null,
+        'Added slice request to chat composer',
+        'Slice & print request inserted — review and send it when ready.',
+        'Focus a chat composer and click Slice & Print again.'
+      )
       return
     }
     if (data.type === 'request') {
       const id = data.id
       const action = data.action
       const payload = data.payload && typeof data.payload === 'object' ? data.payload : {}
-      const isMutation = action === 'save' || action === 'save-source' || action === 'copy-example'
+      const isMutation =
+        action === 'save' ||
+        action === 'save-source' ||
+        action === 'copy-example' ||
+        action === 'version-restore'
       const targetName =
         typeof payload.design === 'string' && payload.design
           ? payload.design
@@ -778,11 +872,25 @@ function ViewerBridge({
           if (isMutation) {
             await seedBaseline(targetName)
           }
+          if (action === 'version-restore' && onRefreshDesigns) {
+            try {
+              await onRefreshDesigns()
+            } catch (_err) {
+              // best-effort design list refresh
+            }
+          }
           postToFrame({ source: 'bambu-host', type: 'response', id, ok: true, data: result })
         } catch (err) {
           const normalized = normalizeRestError(err)
           if (isMutation && normalized.body && normalized.body.scad_saved) {
             await seedBaseline(targetName)
+            if (action === 'version-restore' && onRefreshDesigns) {
+              try {
+                await onRefreshDesigns()
+              } catch (_refreshErr) {
+                // best-effort design list refresh
+              }
+            }
           }
           postToFrame({
             source: 'bambu-host',
@@ -809,6 +917,10 @@ function ViewerBridge({
   useEffect(() => {
     readyRef.current = false
   }, [dataUrl])
+
+  useEffect(() => {
+    if (readyRef.current) postConfig()
+  }, [defaultPrinter, postConfig])
 
   useEffect(() => {
     if (readyRef.current) scheduleThemePost()
@@ -953,6 +1065,7 @@ function ViewerBridge({
           ref: frameRef,
           src: dataUrl,
           title: compact ? '3D model preview' : '3D model',
+          sandbox: 'allow-scripts allow-downloads',
           className: 'size-full border-0'
         })
       })
@@ -966,6 +1079,7 @@ function ViewerPane({ ctx, paneId = FALLBACK_PANE_ID }) {
   const [reloadSignal, setReloadSignal] = useState(0)
   const [viewerStatus, setViewerStatus] = useState({ status: 'idle', message: '' })
   const [dirtyInfo, setDirtyInfo] = useState({ dirty: false, changed: [], sourceDirty: false })
+  const [printerOverride, setPrinterOverride] = useState(() => readStoredPrinterProfile(ctx))
   const paneSelectedDesign = usePaneSelectedDesign()
 
   const bundleQuery = useViewerBundle(ctx)
@@ -979,8 +1093,20 @@ function ViewerPane({ ctx, paneId = FALLBACK_PANE_ID }) {
 
   const designs = Array.isArray(designsQuery.data?.designs) ? designsQuery.data.designs : []
   const selectedInfo = designs.find(item => item.name === selectedDesign) || null
+  const resolveDefaultPrinter =
+    typeof designsQuery.data?.default_printer === 'string' ? designsQuery.data.default_printer : ''
+  const defaultPrinter = printerOverride || resolveDefaultPrinter
 
   const refreshDesigns = useCallback(() => designsQuery.refetch(), [designsQuery.refetch])
+
+  const handlePrinterProfile = useCallback(
+    printer => {
+      if (typeof printer !== 'string' || !PRINTER_PROFILE_IDS.has(printer)) return
+      storePrinterProfile(ctx, printer)
+      setPrinterOverride(printer)
+    },
+    [ctx]
+  )
 
   const handleViewerStatus = useCallback((status, message) => {
     setViewerStatus({ status: status || 'idle', message: message || '' })
@@ -1195,9 +1321,11 @@ function ViewerPane({ ctx, paneId = FALLBACK_PANE_ID }) {
           respectPaneVisibility: true,
           sessionId: null,
           reloadSignal,
+          defaultPrinter,
           onStatus: handleViewerStatus,
           onDirty: handleViewerDirty,
-          onRefreshDesigns: refreshDesigns
+          onRefreshDesigns: refreshDesigns,
+          onPrinterProfile: handlePrinterProfile
         })
       })
     ]
@@ -1245,7 +1373,9 @@ function Model3dDirectiveCard({ ctx, attrs, sessionId }) {
           ctx,
           design,
           compact: true,
-          sessionId: targetSessionId
+          sessionId: targetSessionId,
+          defaultPrinter: readStoredPrinterProfile(ctx),
+          onPrinterProfile: printer => storePrinterProfile(ctx, printer)
         })
       })
     ]
