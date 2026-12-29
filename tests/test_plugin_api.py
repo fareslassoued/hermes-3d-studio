@@ -690,6 +690,109 @@ def test_notes_survive_render_and_save(client, workspace_env, tmp_path, monkeypa
     assert notes["notes"] == [note]
 
 
+def test_designs_endpoint_reports_default_printer(client, workspace_env, monkeypatch):
+    monkeypatch.setenv("BAMBU_MODEL", "A1 mini")
+    resp = client.get("/api/plugins/bambu-lab/designs")
+    assert resp.status_code == 200
+    assert resp.json()["default_printer"] == "a1-mini"
+
+
+def test_versions_routes_preview_restore_and_errors(
+    client, workspace_env, tmp_path, monkeypatch
+):
+    resp = client.get("/api/plugins/bambu-lab/versions/test-cube")
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "ok": True,
+        "design": "test-cube",
+        "readonly": True,
+        "current_version": None,
+        "versions": [],
+    }
+
+    design_dir = workspace_env / "part"
+    (design_dir / "exports").mkdir(parents=True)
+    (design_dir / "part.scad").write_text("width = 10;\ncube(width);\n", encoding="utf-8")
+    versions_dir = design_dir / "versions"
+    versions_dir.mkdir()
+    (versions_dir / "0001.scad").write_text("width = 20;\ncube(width);\n", encoding="utf-8")
+    (versions_dir / "0001.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "timestamp": "2026-01-01T00:00:00Z",
+                "source": "viewer-save",
+                "note": "checkpoint",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    listed = client.get("/api/plugins/bambu-lab/versions/part")
+    assert listed.status_code == 200
+    data = listed.json()
+    assert data["ok"] is True
+    assert data["design"] == "part"
+    assert data["readonly"] is False
+    assert data["current_version"] is None
+    assert len(data["versions"]) == 1
+    assert data["versions"][0]["id"] == "0001"
+    assert data["versions"][0]["note"] == "checkpoint"
+
+    script = write_fake_openscad(tmp_path, "ok")
+    monkeypatch.setenv("OPENSCAD_PATH", str(script))
+
+    previewed = client.post("/api/plugins/bambu-lab/versions/part/0001/preview")
+    assert previewed.status_code == 200, previewed.text
+    preview_data = previewed.json()
+    assert preview_data["ok"] is True
+    assert preview_data["design"] == "part"
+    assert preview_data["version"] == "0001"
+    assert preview_data["scad"] == "width = 20;\ncube(width);\n"
+    assert {p["name"]: p["value"] for p in preview_data["params"]}["width"] == 20
+    assert base64.b64decode(preview_data["stl_base64"])
+
+    restored = client.post("/api/plugins/bambu-lab/versions/part/0001/restore")
+    assert restored.status_code == 200, restored.text
+    restore_data = restored.json()
+    assert restore_data["ok"] is True
+    assert restore_data["restored_version"] == "0001"
+    assert restore_data["scad"] == "width = 20;\ncube(width);\n"
+    assert [entry["id"] for entry in restore_data["versions"]] == ["0002", "0001"]
+    assert (design_dir / "part.scad").read_text(encoding="utf-8") == "width = 20;\ncube(width);\n"
+    assert (versions_dir / "0002.scad").is_file()
+
+    missing_preview = client.post("/api/plugins/bambu-lab/versions/part/9999/preview")
+    assert missing_preview.status_code == 404
+    assert missing_preview.json()["error"] == "version_not_found"
+    bad_preview = client.post("/api/plugins/bambu-lab/versions/part/bad..id/preview")
+    assert bad_preview.status_code == 400
+    assert bad_preview.json()["error"] == "invalid_version"
+    missing_restore = client.post("/api/plugins/bambu-lab/versions/part/9999/restore")
+    assert missing_restore.status_code == 404
+    assert missing_restore.json()["error"] == "version_not_found"
+    bad_restore = client.post("/api/plugins/bambu-lab/versions/part/bad%20id/restore")
+    assert bad_restore.status_code == 400
+    assert bad_restore.json()["error"] == "invalid_version"
+    readonly_restore = client.post("/api/plugins/bambu-lab/versions/test-cube/0001/restore")
+    assert readonly_restore.status_code == 400
+    assert readonly_restore.json()["error"] == "readonly_design"
+
+    bad_design = client.get("/api/plugins/bambu-lab/versions/bad..name")
+    assert bad_design.status_code == 400
+    assert bad_design.json()["error"] == "invalid_name"
+    missing_design = client.get("/api/plugins/bambu-lab/versions/missing")
+    assert missing_design.status_code == 404
+    assert missing_design.json()["error"] == "design_not_found"
+    for method in ("get", "post"):
+        catchall = getattr(client, method)(
+            "/api/plugins/bambu-lab/versions/nested/extra/path"
+        )
+        assert catchall.status_code == 400, method
+        assert catchall.json()["ok"] is False
+        assert catchall.json()["error"] == "invalid_name"
+
+
 def test_post_traversal_catchalls_return_400_json(client):
     for path in (
         "/api/plugins/bambu-lab/design/..%2Ffoo/source",

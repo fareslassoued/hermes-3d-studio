@@ -40,6 +40,7 @@ DEFAULT_RENDER_TIMEOUT = 60.0
 DESIGN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 PARAM_KEY_RE = re.compile(r"^\$?[A-Za-z_][A-Za-z0-9_]*$")
 NOTE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+VERSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 TOKEN_RE = re.compile(r"^[0-9a-f]{32}$")
 BUNDLED_EXAMPLES = ("test-cube",)
 MAX_NOTE_TEXT_CHARS = 2000
@@ -119,6 +120,16 @@ def workspace_root() -> Path:
     if raw:
         return Path(raw).expanduser()
     return Path.home() / "openscad-designs"
+
+
+def default_printer() -> str:
+    raw = os.environ.get("BAMBU_MODEL", "").strip().lower()
+    compact = re.sub(r"[\s_-]+", "", raw)
+    if compact in ("a1mini", "mini"):
+        return "a1-mini"
+    if compact == "h2d":
+        return "h2d"
+    return "a1-p1s-x1c"
 
 
 def validate_design_name(name: Any) -> str:
@@ -463,6 +474,7 @@ def list_designs(include_examples: bool = False) -> Dict[str, Any]:
         "workspace": str(root),
         "workspace_empty": workspace_empty,
         "has_openscad": has_openscad(),
+        "default_printer": default_printer(),
         "designs": designs,
     }
 
@@ -1139,6 +1151,13 @@ def save_design(name: str, params: Optional[Mapping[str, Any]] = None) -> Dict[s
     lock = _design_lock(name, ctx["root"])
     with lock:
         source = _read_text_exact(scad_path)
+        if (ctx["design_dir"] / "versions").is_dir():
+            _snapshot_current_version_if_needed(
+                ctx,
+                source,
+                source_tag="viewer-save",
+                note="Auto-snapshot before viewer save",
+            )
         try:
             updated_source, _changed = scad_parser.rewrite_parameters(source, cleaned)
         except (ValueError, TypeError) as exc:
@@ -1171,6 +1190,14 @@ def save_source(name: str, scad: Any) -> Dict[str, Any]:
     scad_path = ctx["scad_path"]
     lock = _design_lock(name, ctx["root"])
     with lock:
+        previous_source = _read_text_exact(scad_path)
+        if (ctx["design_dir"] / "versions").is_dir():
+            _snapshot_current_version_if_needed(
+                ctx,
+                previous_source,
+                source_tag="viewer-save",
+                note="Auto-snapshot before viewer save",
+            )
         _atomic_write_text(scad_path, scad)
         public_params = scad_parser.public_parameters(scad_parser.parse_parameters(scad))
         try:
@@ -1181,6 +1208,259 @@ def save_source(name: str, scad: Any) -> Dict[str, Any]:
             raise
         meta = model_meta(name)
         return _save_response(name, scad, data, metrics, render_info, meta)
+
+
+# ── Design version history ──────────────────────────────────────────────────
+
+
+def validate_version_id(version_id: Any) -> str:
+    if (
+        not isinstance(version_id, str)
+        or not version_id
+        or "\x00" in version_id
+        or "/" in version_id
+        or "\\" in version_id
+        or ".." in version_id
+        or not VERSION_ID_RE.fullmatch(version_id)
+    ):
+        raise DesignStoreError(400, "invalid_version", "Invalid version id.")
+    return version_id
+
+
+def _read_json_object(path: Path) -> Optional[Dict[str, Any]]:
+    try:
+        if not path.is_file():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError, TypeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _version_sort_key(item: Dict[str, Any]) -> Tuple[int, int, int]:
+    version_id = item.get("id", "")
+    mtime_ms = item.get("mtime_ms") or 0
+    if isinstance(version_id, str) and version_id.isdigit():
+        return (1, int(version_id), int(mtime_ms))
+    return (0, 0, int(mtime_ms))
+
+
+def _list_versions_unlocked(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    design_dir = ctx.get("design_dir")
+    root = ctx["root"]
+    if ctx.get("readonly") or design_dir is None:
+        return {"current_version": None, "versions": []}
+    versions_dir = design_dir / "versions"
+    versions: List[Dict[str, Any]] = []
+    if versions_dir.is_dir():
+        try:
+            entries = sorted(versions_dir.iterdir(), key=lambda p: p.name)
+        except OSError:
+            entries = []
+        for entry in entries:
+            if not entry.is_file() or entry.suffix.lower() != ".scad":
+                continue
+            if entry.name.startswith("."):
+                continue
+            try:
+                safe_entry = _ensure_within(entry, root)
+                stat = safe_entry.stat()
+            except (DesignStoreError, OSError):
+                continue
+            stem = safe_entry.stem
+            meta = _read_json_object(versions_dir / f"{stem}.json") or {}
+            timestamp = meta.get("timestamp")
+            if not isinstance(timestamp, str):
+                timestamp = meta.get("created") if isinstance(meta.get("created"), str) else None
+            source = meta.get("source") if isinstance(meta.get("source"), str) else None
+            note = meta.get("note")
+            if not isinstance(note, str):
+                note = meta.get("notes")
+            if not isinstance(note, str):
+                note = meta.get("message")
+            if not isinstance(note, str):
+                note = None
+            versions.append(
+                {
+                    "id": stem,
+                    "label": f"v{stem}",
+                    "filename": safe_entry.name,
+                    "mtime_ms": int(stat.st_mtime * 1000),
+                    "size": stat.st_size,
+                    "timestamp": timestamp,
+                    "source": source,
+                    "note": note,
+                }
+            )
+    versions.sort(key=_version_sort_key, reverse=True)
+    design_meta = _read_json_object(design_dir / "design.json") or {}
+    current_version = None
+    for key in ("version", "currentVersion", "current_version"):
+        if key in design_meta and design_meta[key] is not None:
+            current_version = design_meta[key]
+            break
+    return {"current_version": current_version, "versions": versions}
+
+
+def list_versions(name: str) -> Dict[str, Any]:
+    validate_design_name(name)
+    ctx = _design_context(name)
+    if ctx["readonly"]:
+        return {
+            "ok": True,
+            "design": name,
+            "readonly": True,
+            "current_version": None,
+            "versions": [],
+        }
+    lock = _design_lock(name, ctx["root"])
+    with lock:
+        data = _list_versions_unlocked(ctx)
+    return {
+        "ok": True,
+        "design": name,
+        "readonly": False,
+        "current_version": data["current_version"],
+        "versions": data["versions"],
+    }
+
+
+def _snapshot_current_version_if_needed(
+    ctx: Dict[str, Any],
+    current_source: str,
+    source_tag: str,
+    note: str,
+) -> Optional[Dict[str, Any]]:
+    design_dir = ctx["design_dir"]
+    root = ctx["root"]
+    if design_dir is None:
+        return None
+    versions_dir = design_dir / "versions"
+    versions_dir.mkdir(parents=True, exist_ok=True)
+    existing = _list_versions_unlocked(ctx)["versions"]
+    if existing:
+        newest_path = versions_dir / existing[0]["filename"]
+        try:
+            newest_text = _read_text_exact(newest_path)
+        except OSError:
+            newest_text = None
+        if newest_text == current_source:
+            return None
+    max_num = 0
+    for entry in existing:
+        version_id = entry.get("id", "")
+        if isinstance(version_id, str) and version_id.isdigit():
+            max_num = max(max_num, int(version_id))
+    next_num = max_num + 1
+    version_id = f"{next_num:04d}"
+    scad_path = _ensure_within(versions_dir / f"{version_id}.scad", root)
+    json_path = _ensure_within(versions_dir / f"{version_id}.json", root)
+    _atomic_write_text(scad_path, current_source)
+    snapshot_meta = {
+        "version": next_num,
+        "timestamp": _utc_now_iso(),
+        "source": source_tag,
+        "note": note,
+    }
+    _atomic_write_text(json_path, json.dumps(snapshot_meta, ensure_ascii=False, indent=2) + "\n")
+    design_json_path = design_dir / "design.json"
+    if design_json_path.exists():
+        design_meta = _read_json_object(design_json_path)
+        if isinstance(design_meta, dict):
+            updated = dict(design_meta)
+            if "version" in updated:
+                updated["version"] = next_num
+            elif "currentVersion" in updated:
+                updated["currentVersion"] = next_num
+            else:
+                updated["version"] = next_num
+            _atomic_write_text(
+                design_json_path,
+                json.dumps(updated, ensure_ascii=False, indent=2) + "\n",
+            )
+    return {"id": version_id, "version": next_num, **snapshot_meta}
+
+
+def preview_version(name: str, version_id: Any) -> Dict[str, Any]:
+    validate_design_name(name)
+    cleaned_version = validate_version_id(version_id)
+    ctx = _design_context(name)
+    design_dir = ctx["design_dir"]
+    root = ctx["root"]
+    if ctx["readonly"] or design_dir is None:
+        raise DesignStoreError(
+            404, "version_not_found", f"Version '{cleaned_version}' was not found."
+        )
+    snapshot_path = _ensure_within(design_dir / "versions" / f"{cleaned_version}.scad", root)
+    if not snapshot_path.is_file():
+        raise DesignStoreError(
+            404, "version_not_found", f"Version '{cleaned_version}' was not found."
+        )
+    lock = _design_lock(name, root)
+    with lock:
+        scad = _read_text_exact(snapshot_path)
+        token, out_path = _allocate_preview_path()
+        try:
+            runner = get_runner()
+            render_info = runner.render_file(snapshot_path, out_path, {})
+            try:
+                data = out_path.read_bytes()
+                metrics = analyze_stl(data)
+            except ValueError:
+                raise RenderFailedError("OpenSCAD produced an unreadable STL.")
+            _prune_previews(keep_token=token)
+            payload = _preview_payload(token, data, metrics, render_info)
+            payload.update(
+                {
+                    "design": name,
+                    "version": cleaned_version,
+                    "scad": scad,
+                    "params": scad_parser.public_parameters(scad_parser.parse_parameters(scad)),
+                }
+            )
+            return payload
+        except BaseException:
+            try:
+                out_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+
+
+def restore_version(name: str, version_id: Any) -> Dict[str, Any]:
+    validate_design_name(name)
+    cleaned_version = validate_version_id(version_id)
+    ctx = _require_writable_design(name)
+    design_dir = ctx["design_dir"]
+    root = ctx["root"]
+    snapshot_path = _ensure_within(design_dir / "versions" / f"{cleaned_version}.scad", root)
+    if not snapshot_path.is_file():
+        raise DesignStoreError(
+            404, "version_not_found", f"Version '{cleaned_version}' was not found."
+        )
+    lock = _design_lock(name, root)
+    with lock:
+        current_source = _read_text_exact(ctx["scad_path"])
+        _snapshot_current_version_if_needed(
+            ctx,
+            current_source,
+            source_tag="viewer-backup",
+            note=f"Auto-backup before restoring {cleaned_version}",
+        )
+        target_source = _read_text_exact(snapshot_path)
+        _atomic_write_text(ctx["scad_path"], target_source)
+        public_params = scad_parser.public_parameters(scad_parser.parse_parameters(target_source))
+        try:
+            data, metrics, render_info = _render_and_promote(name, ctx, get_runner())
+        except DesignStoreError as exc:
+            exc.extra.setdefault("scad_saved", True)
+            exc.extra.setdefault("params", public_params)
+            raise
+        meta = model_meta(name)
+        payload = _save_response(name, target_source, data, metrics, render_info, meta)
+        payload["restored_version"] = cleaned_version
+        payload["versions"] = _list_versions_unlocked(ctx)["versions"]
+        return payload
 
 
 # ── Pin notes ───────────────────────────────────────────────────────────────

@@ -330,6 +330,42 @@ def post_design_source(name: str, payload: Any = Body(default=None)) -> Response
         return _json_error(500, "internal_error", "Unable to save the design source.")
 
 
+@router.get("/versions/{name}")
+def get_versions_route(name: str) -> Response:
+    try:
+        data = design_store.list_versions(name)
+        return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+    except DesignStoreError as exc:
+        return _error_from_exception(exc)
+    except Exception:
+        logger.exception("Failed to list versions for %r", name)
+        return _json_error(500, "internal_error", "Unable to list design versions.")
+
+
+@router.post("/versions/{name}/{version_id}/preview")
+def post_version_preview_route(name: str, version_id: str) -> Response:
+    try:
+        data = design_store.preview_version(name, version_id)
+        return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+    except DesignStoreError as exc:
+        return _error_from_exception(exc)
+    except Exception:
+        logger.exception("Failed to preview version %r for %r", version_id, name)
+        return _json_error(500, "internal_error", "Unable to preview the design version.")
+
+
+@router.post("/versions/{name}/{version_id}/restore")
+def post_version_restore_route(name: str, version_id: str) -> Response:
+    try:
+        data = design_store.restore_version(name, version_id)
+        return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+    except DesignStoreError as exc:
+        return _error_from_exception(exc)
+    except Exception:
+        logger.exception("Failed to restore version %r for %r", version_id, name)
+        return _json_error(500, "internal_error", "Unable to restore the design version.")
+
+
 @router.get("/notes/{name}")
 def get_notes_route(name: str) -> Response:
     try:
@@ -402,4 +438,14 @@ def post_notes_catchall(rest: str) -> Response:
 
 @router.delete("/notes/{rest:path}")
 def delete_notes_catchall(rest: str) -> Response:
+    return _json_error(400, "invalid_name", "Invalid design name.")
+
+
+@router.get("/versions/{rest:path}")
+def get_versions_catchall(rest: str) -> Response:
+    return _json_error(400, "invalid_name", "Invalid design name.")
+
+
+@router.post("/versions/{rest:path}")
+def post_versions_catchall(rest: str) -> Response:
     return _json_error(400, "invalid_name", "Invalid design name.")

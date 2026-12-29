@@ -767,3 +767,384 @@ def test_param_override_caps_and_private_render_dir(ds, workspace_env, tmp_path,
     assert render_dir.is_dir()
     assert not render_dir.is_symlink()
     assert stat.S_IMODE(render_dir.stat().st_mode) == 0o700
+
+
+# ── M4: default printer and design version history ──────────────────────────
+
+
+def test_default_printer_env_normalization_and_listing(ds, workspace_env, monkeypatch):
+    monkeypatch.delenv("BAMBU_MODEL", raising=False)
+    assert ds.default_printer() == "a1-p1s-x1c"
+    cases = {
+        "A1 mini": "a1-mini",
+        "a1_mini": "a1-mini",
+        "A1MINI": "a1-mini",
+        "mini": "a1-mini",
+        "h2d": "h2d",
+        "H2-D": "h2d",
+        "a1": "a1-p1s-x1c",
+        "p1s": "a1-p1s-x1c",
+        "x1c": "a1-p1s-x1c",
+        "none": "a1-p1s-x1c",
+        "": "a1-p1s-x1c",
+    }
+    for raw, expected in cases.items():
+        monkeypatch.setenv("BAMBU_MODEL", raw)
+        assert ds.default_printer() == expected, raw
+    monkeypatch.setenv("BAMBU_MODEL", "A1 mini")
+    result = ds.list_designs()
+    assert result["default_printer"] == "a1-mini"
+
+
+def test_validate_version_id_accepts_and_rejects(ds):
+    for good in ("0001", "v1.2_3-A", "a" * 64, "1"):
+        assert ds.validate_version_id(good) == good
+    for bad in (
+        "",
+        "..",
+        "a..b",
+        "a/b",
+        "a\\b",
+        "a\x00b",
+        ".hidden",
+        "-x",
+        "_x",
+        "a b",
+        "a" * 65,
+        None,
+        1,
+    ):
+        with pytest.raises(ds.DesignStoreError) as excinfo:
+            ds.validate_version_id(bad)
+        assert excinfo.value.status == 400
+        assert excinfo.value.code == "invalid_version"
+
+
+def test_list_versions_bundled_empty_and_missing(ds, workspace_env):
+    bundled = ds.list_versions("test-cube")
+    assert bundled == {
+        "ok": True,
+        "design": "test-cube",
+        "readonly": True,
+        "current_version": None,
+        "versions": [],
+    }
+    write_design(workspace_env, "part")
+    empty = ds.list_versions("part")
+    assert empty == {
+        "ok": True,
+        "design": "part",
+        "readonly": False,
+        "current_version": None,
+        "versions": [],
+    }
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.list_versions("missing")
+    assert excinfo.value.status == 404
+    assert excinfo.value.code == "design_not_found"
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.list_versions("bad..name")
+    assert excinfo.value.status == 400
+    assert excinfo.value.code == "invalid_name"
+
+
+def test_list_versions_reads_metadata_current_version_and_sorting(ds, workspace_env, tmp_path):
+    design_dir = write_design(workspace_env, "part")
+    versions_dir = design_dir / "versions"
+    versions_dir.mkdir()
+    (design_dir / "design.json").write_text(
+        json.dumps({"version": 2, "keep": "yes"}), encoding="utf-8"
+    )
+
+    (versions_dir / "0001.scad").write_text("cube(1);\n", encoding="utf-8")
+    (versions_dir / "0001.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "timestamp": "2026-01-01T00:00:00Z",
+                "source": "viewer-save",
+                "note": "first",
+            }
+        ),
+        encoding="utf-8",
+    )
+    (versions_dir / "0002.scad").write_text("cube(2);\n", encoding="utf-8")
+    (versions_dir / "0002.json").write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "created": "2026-01-02T00:00:00Z",
+                "source": "viewer-backup",
+                "message": "second",
+            }
+        ),
+        encoding="utf-8",
+    )
+    (versions_dir / "0003.scad").write_text("cube(3);\n", encoding="utf-8")
+    alpha = versions_dir / "alpha.scad"
+    alpha.write_text("cube(4);\n", encoding="utf-8")
+    (versions_dir / "alpha.json").write_text(
+        json.dumps({"notes": "alpha note"}), encoding="utf-8"
+    )
+    beta = versions_dir / "beta.scad"
+    beta.write_text("cube(5);\n", encoding="utf-8")
+    os.utime(alpha, (2_000_000_000, 2_000_000_000))
+    os.utime(beta, (2_000_000_100, 2_000_000_100))
+
+    # Corrupt metadata is tolerated defensively.
+    (versions_dir / "0003.json").write_text("{not json", encoding="utf-8")
+    # Non-.scad and hidden files are ignored, and escaping symlinks are skipped.
+    (versions_dir / "README.txt").write_text("ignore", encoding="utf-8")
+    (versions_dir / ".hidden.scad").write_text("cube(0);\n", encoding="utf-8")
+    outside = tmp_path / "outside.scad"
+    outside.write_text("cube(99);\n", encoding="utf-8")
+    (versions_dir / "evil.scad").symlink_to(outside)
+
+    result = ds.list_versions("part")
+    assert result["ok"] is True
+    assert result["readonly"] is False
+    assert result["current_version"] == 2
+    assert [entry["id"] for entry in result["versions"]] == [
+        "0003",
+        "0002",
+        "0001",
+        "beta",
+        "alpha",
+    ]
+    by_id = {entry["id"]: entry for entry in result["versions"]}
+    assert by_id["0001"] == {
+        "id": "0001",
+        "label": "v0001",
+        "filename": "0001.scad",
+        "mtime_ms": by_id["0001"]["mtime_ms"],
+        "size": len("cube(1);\n"),
+        "timestamp": "2026-01-01T00:00:00Z",
+        "source": "viewer-save",
+        "note": "first",
+    }
+    assert by_id["0002"]["timestamp"] == "2026-01-02T00:00:00Z"
+    assert by_id["0002"]["source"] == "viewer-backup"
+    assert by_id["0002"]["note"] == "second"
+    assert by_id["0003"]["timestamp"] is None
+    assert by_id["0003"]["source"] is None
+    assert by_id["0003"]["note"] is None
+    assert by_id["alpha"]["note"] == "alpha note"
+    assert by_id["beta"]["note"] is None
+    assert by_id["beta"]["mtime_ms"] > by_id["alpha"]["mtime_ms"]
+
+    # currentVersion key and corrupt design.json defensively handled.
+    (design_dir / "design.json").write_text(
+        json.dumps({"currentVersion": "0001"}), encoding="utf-8"
+    )
+    assert ds.list_versions("part")["current_version"] == "0001"
+    (design_dir / "design.json").write_text("{broken", encoding="utf-8")
+    assert ds.list_versions("part")["current_version"] is None
+
+
+def test_snapshot_helper_dedupes_and_updates_design_json(ds, workspace_env):
+    design_dir = write_design(workspace_env, "part")
+    versions_dir = design_dir / "versions"
+    versions_dir.mkdir()
+    (design_dir / "design.json").write_text(
+        json.dumps({"version": 0, "keep": True}), encoding="utf-8"
+    )
+    ctx = ds._design_context("part")
+    lock = ds._design_lock("part", ctx["root"])
+    with lock:
+        first = ds._snapshot_current_version_if_needed(
+            ctx, "cube(1);\n", source_tag="viewer-save", note="snap one"
+        )
+        assert first is not None
+        assert first["id"] == "0001"
+        assert (versions_dir / "0001.scad").read_text(encoding="utf-8") == "cube(1);\n"
+        meta = json.loads((versions_dir / "0001.json").read_text(encoding="utf-8"))
+        assert meta["version"] == 1
+        assert meta["source"] == "viewer-save"
+        assert meta["note"] == "snap one"
+        assert meta["timestamp"].endswith("Z")
+        design_meta = json.loads((design_dir / "design.json").read_text(encoding="utf-8"))
+        assert design_meta == {"version": 1, "keep": True}
+
+        skipped = ds._snapshot_current_version_if_needed(
+            ctx, "cube(1);\n", source_tag="viewer-save", note="duplicate"
+        )
+        assert skipped is None
+        assert sorted(p.name for p in versions_dir.glob("*.scad")) == ["0001.scad"]
+
+        second = ds._snapshot_current_version_if_needed(
+            ctx, "cube(2);\n", source_tag="viewer-backup", note="snap two"
+        )
+        assert second["id"] == "0002"
+        design_meta = json.loads((design_dir / "design.json").read_text(encoding="utf-8"))
+        assert design_meta == {"version": 2, "keep": True}
+
+    # currentVersion key is preserved/updated, and corrupt design.json is untouched.
+    (design_dir / "design.json").write_text(
+        json.dumps({"currentVersion": 0, "other": "x"}), encoding="utf-8"
+    )
+    with lock:
+        third = ds._snapshot_current_version_if_needed(
+            ctx, "cube(3);\n", source_tag="viewer-save", note="snap three"
+        )
+    assert third["id"] == "0003"
+    assert json.loads((design_dir / "design.json").read_text(encoding="utf-8")) == {
+        "currentVersion": 3,
+        "other": "x",
+    }
+    (design_dir / "design.json").write_text("{broken", encoding="utf-8")
+    with lock:
+        fourth = ds._snapshot_current_version_if_needed(
+            ctx, "cube(4);\n", source_tag="viewer-save", note="snap four"
+        )
+    assert fourth["id"] == "0004"
+    assert (design_dir / "design.json").read_text(encoding="utf-8") == "{broken"
+
+
+def test_save_design_and_source_snapshot_only_when_versions_dir_exists(
+    ds, workspace_env, tmp_path, monkeypatch
+):
+    script = write_fake_openscad(tmp_path, "ok")
+    monkeypatch.setenv("OPENSCAD_PATH", str(script))
+
+    # No versions/ directory -> no snapshot directory created.
+    write_design(workspace_env, "plain", scad="width = 10;\ncube(width);\n")
+    ds.save_source("plain", "width = 12;\ncube(width);\n")
+    assert not (workspace_env / "plain" / "versions").exists()
+
+    design_dir = write_design(workspace_env, "part", scad="width = 10;\ncube(width);\n")
+    (design_dir / "versions").mkdir()
+    saved = ds.save_design("part", {"width": 12})
+    assert saved["ok"] is True
+    versions_dir = design_dir / "versions"
+    assert (versions_dir / "0001.scad").read_text(encoding="utf-8") == (
+        "width = 10;\ncube(width);\n"
+    )
+    meta = json.loads((versions_dir / "0001.json").read_text(encoding="utf-8"))
+    assert meta["source"] == "viewer-save"
+    assert meta["note"] == "Auto-snapshot before viewer save"
+    assert "width = 12;" in (design_dir / "part.scad").read_text(encoding="utf-8")
+
+    ds.save_source("part", "width = 14;\ncube(width);\n")
+    assert (versions_dir / "0002.scad").read_text(encoding="utf-8").startswith("width = 12;")
+    meta2 = json.loads((versions_dir / "0002.json").read_text(encoding="utf-8"))
+    assert meta2["version"] == 2
+    assert meta2["source"] == "viewer-save"
+
+
+def test_preview_version_renders_snapshot_without_touching_design(
+    ds, workspace_env, tmp_path, monkeypatch
+):
+    design_dir = write_design(workspace_env, "part", scad="width = 10;\ncube(width);\n")
+    versions_dir = design_dir / "versions"
+    versions_dir.mkdir()
+    (versions_dir / "0001.scad").write_text("width = 15;\ncube(width);\n", encoding="utf-8")
+    (versions_dir / "0001.json").write_text("{broken", encoding="utf-8")
+    script = write_fake_openscad(tmp_path, "ok")
+    monkeypatch.setenv("OPENSCAD_PATH", str(script))
+
+    result = ds.preview_version("part", "0001")
+    assert result["ok"] is True
+    assert result["design"] == "part"
+    assert result["version"] == "0001"
+    assert result["scad"] == "width = 15;\ncube(width);\n"
+    assert {p["name"]: p["value"] for p in result["params"]}["width"] == 15
+    assert base64.b64decode(result["stl_base64"]) == (ROOT / "examples" / "test-cube.stl").read_bytes()
+    assert result["stl_url"].startswith("/api/plugins/bambu-lab/renders/")
+    assert result["elapsed_ms"] >= 0
+    assert result["backend"] == "manifold"
+    token = result["stl_url"].rsplit("/", 1)[-1]
+    assert ds.read_preview(token) == base64.b64decode(result["stl_base64"])
+    # The live design is untouched.
+    assert (design_dir / "part.scad").read_text(encoding="utf-8") == "width = 10;\ncube(width);\n"
+
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.preview_version("part", "9999")
+    assert excinfo.value.status == 404
+    assert excinfo.value.code == "version_not_found"
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.preview_version("part", "../0001")
+    assert excinfo.value.status == 400
+    assert excinfo.value.code == "invalid_version"
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.preview_version("test-cube", "0001")
+    assert excinfo.value.status == 404
+    assert excinfo.value.code == "version_not_found"
+
+
+def test_restore_version_backs_up_restores_and_returns_versions(
+    ds, workspace_env, tmp_path, monkeypatch
+):
+    design_dir = write_design(workspace_env, "part", scad="width = 10;\ncube(width);\n")
+    versions_dir = design_dir / "versions"
+    versions_dir.mkdir()
+    (versions_dir / "0001.scad").write_text("width = 20;\ncube(width);\n", encoding="utf-8")
+    (versions_dir / "0001.json").write_text(
+        json.dumps({"version": 1, "source": "viewer-save", "note": "target"}),
+        encoding="utf-8",
+    )
+    (design_dir / "design.json").write_text(
+        json.dumps({"version": 1, "keep": "ok"}), encoding="utf-8"
+    )
+    script = write_fake_openscad(tmp_path, "ok")
+    monkeypatch.setenv("OPENSCAD_PATH", str(script))
+
+    restored = ds.restore_version("part", "0001")
+    assert restored["ok"] is True
+    assert restored["restored_version"] == "0001"
+    assert restored["scad"] == "width = 20;\ncube(width);\n"
+    assert {p["name"]: p["value"] for p in restored["params"]}["width"] == 20
+    assert (design_dir / "part.scad").read_text(encoding="utf-8") == "width = 20;\ncube(width);\n"
+    assert (design_dir / "exports" / "part.stl").is_file()
+    assert base64.b64decode(restored["stl_base64"]) == (design_dir / "exports" / "part.stl").read_bytes()
+
+    # Current source was backed up as the next numeric snapshot before restoring.
+    assert (versions_dir / "0002.scad").read_text(encoding="utf-8") == (
+        "width = 10;\ncube(width);\n"
+    )
+    backup_meta = json.loads((versions_dir / "0002.json").read_text(encoding="utf-8"))
+    assert backup_meta["source"] == "viewer-backup"
+    assert backup_meta["note"] == "Auto-backup before restoring 0001"
+    assert [v["id"] for v in restored["versions"]] == ["0002", "0001"]
+    design_meta = json.loads((design_dir / "design.json").read_text(encoding="utf-8"))
+    assert design_meta == {"version": 2, "keep": "ok"}
+
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.restore_version("part", "9999")
+    assert excinfo.value.status == 404
+    assert excinfo.value.code == "version_not_found"
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.restore_version("part", "bad/id")
+    assert excinfo.value.status == 400
+    assert excinfo.value.code == "invalid_version"
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.restore_version("test-cube", "0001")
+    assert excinfo.value.status == 400
+    assert excinfo.value.code == "readonly_design"
+
+
+def test_restore_version_render_failure_preserves_last_valid_stl(
+    ds, workspace_env, tmp_path, monkeypatch
+):
+    original_stl = (ROOT / "examples" / "test-cube.stl").read_bytes()
+    design_dir = write_design(
+        workspace_env, "part", scad="width = 10;\ncube(width);\n", stl_bytes=original_stl
+    )
+    versions_dir = design_dir / "versions"
+    versions_dir.mkdir()
+    (versions_dir / "0001.scad").write_text("cube([; // broken\n", encoding="utf-8")
+    script = write_fake_openscad(tmp_path, "fail")
+    monkeypatch.setenv("OPENSCAD_PATH", str(script))
+
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.restore_version("part", "0001")
+    exc = excinfo.value
+    assert exc.status == 422
+    assert exc.code == "render_failed"
+    assert exc.extra.get("scad_saved") is True
+    assert isinstance(exc.extra.get("params"), list)
+    assert (design_dir / "part.scad").read_text(encoding="utf-8") == "cube([; // broken\n"
+    assert (design_dir / "exports" / "part.stl").read_bytes() == original_stl
+    # Backup snapshot of the pre-restore source still exists.
+    assert (versions_dir / "0002.scad").read_text(encoding="utf-8") == (
+        "width = 10;\ncube(width);\n"
+    )
