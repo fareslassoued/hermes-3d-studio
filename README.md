@@ -1,13 +1,15 @@
-# Hermes Bambu Lab — 3D Studio & Printer Plugin
+# Hermes 3D Studio
+
+> **Independent community hobby plugin** — not affiliated with, sponsored by, or endorsed by Bambu Lab.
 
 [![Agent Plugins v1](https://img.shields.io/badge/Agent%20Plugins-v1-5865F2)](https://agent-plugins.org)
-[![Surface](https://img.shields.io/badge/Hermes-Desktop%20%2B%20Gateway-6C5CE7)](https://github.com/fareslassoued/hermes-bambu-lab)
+[![Surface](https://img.shields.io/badge/Hermes-Desktop%20%2B%20Gateway-6C5CE7)](https://github.com/fareslassoued/hermes-3d-studio)
 [![Mode](https://img.shields.io/badge/Bambu%20LAN--Only-Zero%20Cloud-2EA44F)](#safety-permissions--approval-mode)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **Idea → parametric OpenSCAD → interactive 3D inspection & pin notes → Bambu Studio → LAN-only print**, right inside Hermes.
 
-A unified portable [Agent Plugins v1](https://agent-plugins.org) package combining a native **Hermes Desktop 3D CAD viewer**, two stdio MCP servers (`openscad-mcp-v2` and `bambu-printer-mcp`), and a battle-tested `3d-printing` workflow skill — with zero build step and zero runtime CDN calls.
+Community 3D printing & OpenSCAD studio for Hermes — currently targeting **Bambu Lab LAN-only printers** (`bambu-printer-mcp` + `openscad-mcp-v2`). A unified portable [Agent Plugins v1](https://agent-plugins.org) package combining a native **Hermes Desktop 3D CAD viewer**, two stdio MCP servers, and a battle-tested `3d-printing` workflow skill — with zero build step and zero runtime CDN calls.
 
 <table>
   <tr>
@@ -82,22 +84,22 @@ Powered by vendored `three@0.169.0` (MIT, zero network requests) inside an opaqu
 ### 1. Single-machine install (Hermes + Desktop on the same PC)
 
 ```sh
-hermes plugins install fareslassoued/hermes-bambu-lab
-hermes plugins enable bambu-lab
+hermes plugins install fareslassoued/hermes-3d-studio
+hermes plugins enable 3d-studio
 ```
 
-Or from a local clone: `hermes plugins install /path/to/hermes-bambu-lab`.
+Or from a local clone: `hermes plugins install /path/to/hermes-3d-studio`.
 
-Portable packages install **disabled**. Enabling publishes the skill as `bambu-lab:3d-printing`, mounts `/api/plugins/bambu-lab/*`, and registers `mcp__bambu__*` + `mcp__openscad__*` after `/reload mcp` (or restarting Hermes).
+Portable packages install **disabled**. Enabling publishes the skill as `3d-studio:3d-printing`, mounts `/api/plugins/3d-studio/*`, and registers `mcp__bambu__*` + `mcp__openscad__*` after `/reload mcp` (or restarting Hermes).
 
 ### 2. Split setup (Windows Desktop ↔ remote Linux VPS gateway)
 
-1. **On the Linux VPS gateway**: install/copy the repo into `~/.hermes/plugins/bambu-lab/`, run `hermes plugins enable bambu-lab`, configure `~/.hermes/.env` (below), reload MCP (`/reload mcp`), and **restart the Hermes gateway** so `dashboard/plugin_api.py`, `viewer-tools.js`, `default_printer`, and `/versions/*` load cleanly.
+1. **On the Linux VPS gateway**: install/copy the repo into `~/.hermes/plugins/3d-studio/`, run `hermes plugins enable 3d-studio`, configure `~/.hermes/.env` (below), reload MCP (`/reload mcp`), and **restart the Hermes gateway** so `dashboard/plugin_api.py`, `viewer-tools.js`, `default_printer`, and `/versions/*` load cleanly.
 2. **On Windows**: copy `desktop/plugin.js` to:
    ```text
-   %LOCALAPPDATA%\hermes\desktop-plugins\bambu-lab\plugin.js
+   %LOCALAPPDATA%\hermes\desktop-plugins\3d-studio\plugin.js
    ```
-   *(or `$HERMES_HOME\desktop-plugins\bambu-lab\plugin.js` if `HERMES_HOME` is customized)*, then enable/reload `bambu-lab` in Hermes Desktop.
+   *(or `$HERMES_HOME\desktop-plugins\3d-studio\plugin.js` if `HERMES_HOME` is customized)*, then enable/reload `3d-studio` in Hermes Desktop.
 
 See [docs/handoff.md](docs/handoff.md) for full split-machine setup and troubleshooting steps.
 
@@ -115,7 +117,7 @@ OPENSCAD_MCP_PRINTERS=a1
 OPENSCAD_MCP_WORKSPACE=/path/to/designs
 ```
 
-Ask Hermes: *"set up the Bambu Lab plugin"* — the bundled skill walks through printer preparation (LAN Only + Developer Mode), networking (same LAN or Tailscale subnet router), verification calls, and a calibration-cube first print. Detailed guide: [skills/3d-printing/references/setup.md](skills/3d-printing/references/setup.md).
+Ask Hermes: *"set up the 3D Studio plugin"* — the bundled skill walks through printer preparation (LAN Only + Developer Mode), networking (same LAN or Tailscale subnet router), verification calls, and a calibration-cube first print. Detailed guide: [skills/3d-printing/references/setup.md](skills/3d-printing/references/setup.md).
 
 ---
 
@@ -137,14 +139,14 @@ Ask Hermes: *"set up the Bambu Lab plugin"* — the bundled skill walks through 
 ## Architecture & Development
 
 ```text
-hermes-bambu-lab/
+hermes-3d-studio/
 ├── plugin.json                  # Sole root manifest (portable Agent Plugins v1; no plugin.yaml)
 ├── mcp.json                     # bambu + openscad stdio MCP definitions (env vars only)
 ├── CONTEXT.md                   # Domain glossary
 ├── skills/3d-printing/          # Workflow skill + references/{setup,slicing,mcp-tools}.md
 ├── dashboard/                   # Gateway Half (FastAPI router + OpenSCAD CLI adapter)
-│   ├── manifest.json            # {"name":"bambu-lab","api":"plugin_api.py"}
-│   ├── plugin_api.py            # /api/plugins/bambu-lab/* routes + offline bundle builder
+│   ├── manifest.json            # {"name":"3d-studio","api":"plugin_api.py"}
+│   ├── plugin_api.py            # /api/plugins/3d-studio/* routes + offline bundle builder
 │   ├── design_store.py          # Workspace, STL metrics, renders, save, notes, versions
 │   ├── scad_parser.py           # Top-level parameter parser + lossless rewriter
 │   └── static/
@@ -191,5 +193,7 @@ hermes plugins doctor .
 ## Credits & License
 
 Inspired by Armin Ronacher's Pi Roam 3D-printing tinker loop (prompt → live 3D view + spatial comments → slicer → printer).
+
+This is an independent community hobby project and is **not affiliated with, sponsored by, or endorsed by Bambu Lab**. "Bambu Lab", "A1", "P1S", "X1C", "H2D", and "Bambu Studio" are trademarks of their respective owners.
 
 **MIT License** ([LICENSE](LICENSE)) for this plugin. `bambu-printer-mcp` and `openscad-mcp-v2` are third-party npm packages under their own licenses (not vendored here). `three@0.169.0` is vendored under `dashboard/static/vendor/` under the MIT license.

@@ -71,7 +71,7 @@ variables are simply not passed to the server.
 ```bash
 hermes plugins install <owner>/<repo>       # or a local path
 hermes plugins list                         # portable package shows up, disabled after install
-hermes plugins enable bambu-lab
+hermes plugins enable 3d-studio
 # in an open chat:  /reload mcp     (or restart Hermes)
 ```
 
@@ -108,5 +108,5 @@ memory / the design notes.
 
 Everything is LAN/local: no Bambu cloud account is needed in LAN-only mode; no data
 leaves your machines except what the agent itself decides to send to its model
-provider. `hermes plugins disable bambu-lab` (and optionally `remove`) undoes the
+provider. `hermes plugins disable 3d-studio` (and optionally `remove`) undoes the
 install; the env vars in `.env` stay until you delete them.

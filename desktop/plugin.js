@@ -2,7 +2,7 @@ import * as sdk from '@hermes/plugin-sdk'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
-const PLUGIN_ID = 'bambu-lab'
+const PLUGIN_ID = '3d-studio'
 const PANES_AREA = sdk.PANES_AREA
 const SandboxedFrame = sdk.SandboxedFrame
 const host = sdk.host
@@ -403,7 +403,7 @@ function BackendUnavailable({ onRetry }) {
       }),
       jsx('div', {
         children:
-          'Enable the bambu-lab plugin for this agent and make sure its dashboard backend is mounted on the gateway.'
+          'Enable the 3d-studio plugin for this agent and make sure its dashboard backend is mounted on the gateway.'
       }),
       jsx('button', {
         type: 'button',
@@ -451,7 +451,7 @@ function useViewerBundle(ctx) {
   })
 }
 
-const WORKSPACE_PANE_KEY = 'bambu-lab-3d'
+const WORKSPACE_PANE_KEY = '3d-studio-viewer'
 const WORKSPACE_PANE_ID = `plugin-workspace:${WORKSPACE_PANE_KEY}`
 const FALLBACK_PANE_ID = `${PLUGIN_ID}:viewer`
 const STORAGE_OPEN_KEY = 'paneOpen'
@@ -646,7 +646,7 @@ function ViewerBridge({
       // Keep the resolved mode when the root attribute is unavailable.
     }
     postToFrame({
-      source: 'bambu-host',
+      source: '3d-studio-host',
       type: 'theme',
       mode,
       vars: readThemeVars(probeRef.current, themeColorsRef.current)
@@ -671,7 +671,7 @@ function ViewerBridge({
     name => {
       if (!name) return
       postToFrame({
-        source: 'bambu-host',
+        source: '3d-studio-host',
         type: 'design',
         design: name,
         compact: compact === true,
@@ -683,7 +683,7 @@ function ViewerBridge({
 
   const postConfig = useCallback(() => {
     postToFrame({
-      source: 'bambu-host',
+      source: '3d-studio-host',
       type: 'config',
       defaultPrinter: defaultPrinterRef.current
     })
@@ -741,7 +741,7 @@ function ViewerBridge({
           // Refreshing the design list is best-effort.
         }
         if (designRef.current === name) {
-          postToFrame({ source: 'bambu-host', type: 'reload', design: name })
+          postToFrame({ source: '3d-studio-host', type: 'reload', design: name })
         }
       } else {
         pendingSignatureRef.current = signature
@@ -759,7 +759,7 @@ function ViewerBridge({
     if (!frameWindow || event.source !== frameWindow) return
     const data = event.data
     if (!data || typeof data !== 'object') return
-    if (data.source !== 'bambu-viewer') return
+    if (data.source !== '3d-studio-viewer') return
 
     if (data.type === 'ready') {
       readyRef.current = true
@@ -881,7 +881,7 @@ function ViewerBridge({
               // best-effort design list refresh
             }
           }
-          postToFrame({ source: 'bambu-host', type: 'response', id, ok: true, data: result })
+          postToFrame({ source: '3d-studio-host', type: 'response', id, ok: true, data: result })
         } catch (err) {
           const normalized = normalizeRestError(err)
           if (isMutation && normalized.body && normalized.body.scad_saved) {
@@ -895,7 +895,7 @@ function ViewerBridge({
             }
           }
           postToFrame({
-            source: 'bambu-host',
+            source: '3d-studio-host',
             type: 'response',
             id,
             ok: false,
@@ -976,7 +976,7 @@ function ViewerBridge({
     const name = designRef.current
     if (!name) return
     seedBaseline(name)
-    postToFrame({ source: 'bambu-host', type: 'reload', design: name })
+    postToFrame({ source: '3d-studio-host', type: 'reload', design: name })
   }, [bundleQuery.refetch, postToFrame, reloadSignal, seedBaseline])
 
   const handleReloadFromDisk = useCallback(() => {
@@ -992,7 +992,7 @@ function ViewerBridge({
         // best-effort design list refresh
       }
     }
-    postToFrame({ source: 'bambu-host', type: 'reload', design: name })
+    postToFrame({ source: '3d-studio-host', type: 'reload', design: name })
     seedBaseline(name)
   }, [onRefreshDesigns, postToFrame, seedBaseline])
 
@@ -1395,9 +1395,9 @@ function Model3dDirectiveCard({ ctx, attrs, sessionId }) {
 
 export default {
   id: PLUGIN_ID,
-  name: 'Bambu Lab 3D Viewer',
+  name: '3D Studio',
   description:
-    'Interactive OpenSCAD 3D model viewer and parameter controls inside Hermes Desktop.',
+    'Community interactive OpenSCAD 3D CAD viewer, parametric controls, and print-bed inspection inside Hermes Desktop.',
   register(ctx) {
     disposingPlugin = false
     activeWorkspaceCloser = null
@@ -1451,8 +1451,8 @@ export default {
         id: 'toggle-3d-palette',
         area: sdk.PALETTE_AREA,
         data: {
-          id: 'bambu-lab.toggle3d',
-          action: 'bambu-lab.toggle3d',
+          id: '3d-studio.toggle3d',
+          action: '3d-studio.toggle3d',
           label: 'Toggle 3D Viewer',
           keywords: ['3d', 'viewer', 'bambu', 'openscad', 'stl', 'cad', 'model'],
           detail: () => (isViewerPaneVisible() ? 'Shown' : 'Hidden'),
@@ -1466,7 +1466,7 @@ export default {
         id: 'toggle-3d-keybind',
         area: sdk.KEYBINDS_AREA,
         data: {
-          id: 'bambu-lab.toggle3d',
+          id: '3d-studio.toggle3d',
           category: 'view',
           defaults: ['mod+alt+d'],
           label: 'Toggle 3D Viewer',

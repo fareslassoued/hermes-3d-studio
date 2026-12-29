@@ -21,7 +21,7 @@ STORE_PATH = ROOT / "dashboard" / "design_store.py"
 
 
 def load_design_store():
-    name = "hermes_bambu_lab_design_store"
+    name = "hermes_3d_studio_design_store"
     existing = sys.modules.get(name)
     if existing is not None:
         return existing
@@ -1049,7 +1049,7 @@ def test_preview_version_renders_snapshot_without_touching_design(
     assert result["scad"] == "width = 15;\ncube(width);\n"
     assert {p["name"]: p["value"] for p in result["params"]}["width"] == 15
     assert base64.b64decode(result["stl_base64"]) == (ROOT / "examples" / "test-cube.stl").read_bytes()
-    assert result["stl_url"].startswith("/api/plugins/bambu-lab/renders/")
+    assert result["stl_url"].startswith("/api/plugins/3d-studio/renders/")
     assert result["elapsed_ms"] >= 0
     assert result["backend"] == "manifold"
     token = result["stl_url"].rsplit("/", 1)[-1]

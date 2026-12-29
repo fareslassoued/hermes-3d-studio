@@ -1,6 +1,6 @@
-# Bambu Lab 3D Studio
+# Hermes 3D Studio
 
-Domain vocabulary for the Hermes Bambu Lab plugin, which pairs parametric OpenSCAD modeling and Bambu Lab LAN printing with an interactive 3D inspection surface inside Hermes Desktop.
+Domain vocabulary for the Hermes 3D Studio community plugin, which pairs parametric OpenSCAD modeling and LAN-only 3D printing (Bambu Lab support via MCP) with an interactive 3D inspection surface inside Hermes Desktop.
 
 ## Language
 

@@ -13,7 +13,7 @@ PARSER_PATH = ROOT / "dashboard" / "scad_parser.py"
 
 
 def load_parser():
-    name = "hermes_bambu_lab_scad_parser_test"
+    name = "hermes_3d_studio_scad_parser_test"
     existing = sys.modules.get(name)
     if existing is not None:
         return existing

@@ -59,7 +59,7 @@ _VERTEX_RE = re.compile(
 def _load_sibling(name: str):
     if __package__:
         return importlib.import_module(f"{__package__}.{name}")
-    module_name = f"hermes_bambu_lab_{name}"
+    module_name = f"hermes_3d_studio_{name}"
     existing = sys.modules.get(module_name)
     if existing is not None:
         return existing
@@ -980,7 +980,7 @@ def _render_dir() -> Path:
     global _RENDER_DIR
     with _PREVIEW_LOCK:
         if _RENDER_DIR is None or not _RENDER_DIR.is_dir() or _RENDER_DIR.is_symlink():
-            directory = Path(tempfile.mkdtemp(prefix="hermes-bambu-lab-renders-"))
+            directory = Path(tempfile.mkdtemp(prefix="hermes-3d-studio-renders-"))
             os.chmod(directory, 0o700)
             _RENDER_DIR = directory
         return _RENDER_DIR
@@ -1052,7 +1052,7 @@ def _preview_payload(
     stl_b64 = _encode_stl_base64(data)
     payload = {
         "ok": True,
-        "stl_url": f"/api/plugins/bambu-lab/renders/{token}",
+        "stl_url": f"/api/plugins/3d-studio/renders/{token}",
         "stl_base64": stl_b64,
         "elapsed_ms": render_info["elapsed_ms"],
         "backend": render_info["backend"],
@@ -1108,7 +1108,7 @@ def _save_response(
         "design": name,
         "scad": source,
         "params": params_public,
-        "stl_url": f"/api/plugins/bambu-lab/model/{name}",
+        "stl_url": f"/api/plugins/3d-studio/model/{name}",
         "stl_base64": stl_b64,
         "elapsed_ms": render_info["elapsed_ms"],
         "backend": render_info["backend"],

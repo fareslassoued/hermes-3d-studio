@@ -1,26 +1,25 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-  "name": "bambu-lab",
+  "name": "3d-studio",
   "version": "0.1.0",
-  "description": "Drive a Bambu Lab printer from Hermes: parametric OpenSCAD models via MCP (openscad-mcp-v2), printer control via MCP (bambu-printer-mcp: status, camera, light, files, print), a Hermes Desktop 3D Viewer with CAD inspection tools (build-plate fit, caliper measurement, section plane, camera presets, version history, STL/PNG export), plus a workflow skill that covers idea -> model -> slice -> print, including the Bambu Studio CLI slicing recipe and the 3MF preset-reset gotcha.",
+  "description": "Community 3D modeling & printing studio for Hermes: interactive Desktop 3D CAD viewer (parametric OpenSCAD sliders, Build Plate fit check, 2-point caliper, Section Plane, Pin notes, Version History, Slice & Print handoff), openscad-mcp-v2, LAN-only Bambu Lab printer MCP (bambu-printer-mcp), and idea-to-print workflow skill. Unofficial hobby plugin — not affiliated with Bambu Lab.",
   "author": {
     "name": "Fares Lassoued"
   },
-  "repository": "https://github.com/fareslassoued/hermes-bambu-lab",
+  "repository": "https://github.com/fareslassoued/hermes-3d-studio",
   "license": "MIT",
   "keywords": [
-    "bambu",
-    "bambu-lab",
     "3d-printing",
-    "openscad",
-    "slicer",
-    "mcp",
-    "a1",
-    "p1s",
-    "x1c",
     "3d-viewer",
+    "openscad",
+    "cad",
     "threejs",
     "desktop-plugin",
-    "cad"
+    "mcp",
+    "slicer",
+    "bambu-lab",
+    "a1",
+    "p1s",
+    "x1c"
   ]
 }

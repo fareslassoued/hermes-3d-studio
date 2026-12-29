@@ -14,5 +14,5 @@ This repository ships as a portable Agent Plugins v1 package (`plugin.json`, `mc
 
 ## Consequences
 
-- `dashboard/manifest.json` `"name"`, `plugin.json` `"name"`, and `desktop/plugin.js` `id` must all stay `"bambu-lab"` so gateway route mounting, enable-list matching, and desktop-half copying align.
-- When Desktop runs on Windows and the gateway runs on a remote VPS, the Desktop half is installed separately into `%LOCALAPPDATA%\hermes\desktop-plugins\bambu-lab\` as documented in `docs/handoff.md`.
+- `dashboard/manifest.json` `"name"`, `plugin.json` `"name"`, and `desktop/plugin.js` `id` must all stay `"3d-studio"` so gateway route mounting, enable-list matching, and desktop-half copying align.
+- When Desktop runs on Windows and the gateway runs on a remote VPS, the Desktop half is installed separately into `%LOCALAPPDATA%\hermes\desktop-plugins\3d-studio\` as documented in `docs/handoff.md`.

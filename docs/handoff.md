@@ -11,7 +11,7 @@
 
 ### M0 — Desktop viewer skeleton
 - Portable unified package layout: `dashboard/manifest.json` + `dashboard/plugin_api.py` (gateway half) and `desktop/plugin.js` (Desktop half), keeping `plugin.json` as the sole root manifest (no `plugin.yaml`).
-- FastAPI router mounted at `/api/plugins/bambu-lab`, desktop `3D` pane (`panes` area, right sidebar, 440 px) loading the viewer into a data-URL `<SandboxedFrame>`.
+- FastAPI router mounted at `/api/plugins/3d-studio`, desktop `3D` pane (`panes` area, right sidebar, 440 px) loading the viewer into a data-URL `<SandboxedFrame>`.
 - Viewer starts with a spinning three.js demo cube before a design loads; `/viewer`, `/viewer-bundle` and `/static/three.module.min.js` serve the HTML/vendored modules.
 - Vendored Three.js (`dashboard/static/vendor/`, `three@0.169.0`, MIT, 687,458 bytes) with `STLLoader.js` + `OrbitControls.js`; no external network calls.
 - `hermes plugins validate .` and `hermes plugins doctor .` clean.
@@ -41,24 +41,24 @@
   - Read-only bundled designs keep notes in session memory (`unsaved — copy to workspace to persist`) so `test-cube` pinning + Ask Hermes can be tested; when the design is later copied to the workspace, the viewer migrates those local notes via `notes-add` on reload.
   - 3D sphere markers (`THREE.SphereGeometry` scaled by model bounding sphere) + projected numbered 2D badges updated each frame (hidden when behind camera/outside viewport or in Source tab); click badge/row selects + highlights.
   - Sidebar **Notes** section with `#index`, coordinates, text, delete button, unsaved marker; notes fetched via `api('notes-list')` on every design load/reload and preserved across preview/save re-renders.
-  - **Ask Hermes** button: embedded mode posts `{source:'bambu-viewer', type:'ask', design, readonly, params:{changed,current,saved}, note, notes}`; standalone mode formats the block, copies to clipboard and shows an inline readout.
+  - **Ask Hermes** button: embedded mode posts `{source:'3d-studio-viewer', type:'ask', design, readonly, params:{changed,current,saved}, note, notes}`; standalone mode formats the block, copies to clipboard and shows an inline readout.
 - Desktop plugin:
   - `buildRestCall` supports `notes-list`, `notes-add`, `notes-delete`.
   - `formatAskHermesBlock(data)` emits `[3D model tweak request]`, `design: …`, optional `· params: name=new (was old)` (omitted when unchanged), and `note at point (x.x, y.y, z.z): "…"` for the selected note or all notes; coordinates to one decimal.
-  - Ask handler validates `event.source === frameWindow` + `data.source === 'bambu-viewer'`, calls `host.composer.insertText(sessionId ?? null, block, {mode:'block'})`, focuses on success + notifies, warns on no active composer; never calls `host.composer.submit`. For the directive card it targets that transcript's `sessionId`.
+  - Ask handler validates `event.source === frameWindow` + `data.source === '3d-studio-viewer'`, calls `host.composer.insertText(sessionId ?? null, block, {mode:'block'})`, focuses on success + notifies, warns on no active composer; never calls `host.composer.submit`. For the directive card it targets that transcript's `sessionId`.
 
 ### M4 — Auto-reload, `::model3d` directive, docs handoff
 - Live polling in `desktop/plugin.js`:
-  - `ctx.setInterval` every 2000 ms calls `GET /model/{name}/meta`; skips when no design selected, while a poll is in-flight, and (feature-detected `sdk.host.paneVisibility` + `sdk.useValue`) while the `bambu-lab:viewer` pane is hidden/minimized.
+  - `ctx.setInterval` every 2000 ms calls `GET /model/{name}/meta`; skips when no design selected, while a poll is in-flight, and (feature-detected `sdk.host.paneVisibility` + `sdk.useValue`) while the `3d-studio:viewer` pane is hidden/minimized.
   - Signature `${etag || ''}|${mtime_ms || 0}|${scad_mtime_ms || 0}`; baseline seeded on initial design load, manual Reload, host Copy to workspace, and after `save` / `save-source` / viewer `copy-example` RPC completion.
-  - Clean change: updates baseline, refetches `/designs`, posts `{source:'bambu-host', type:'reload', design}` (viewer keeps camera). Dirty change (unsaved params or source): keeps edits and shows inline theme-token banner `"Updated on disk — "` with **Reload** (adopts new baseline + reloads viewer keeping camera) and **Dismiss** (adopts new baseline without reloading).
+  - Clean change: updates baseline, refetches `/designs`, posts `{source:'3d-studio-host', type:'reload', design}` (viewer keeps camera). Dirty change (unsaved params or source): keeps edits and shows inline theme-token banner `"Updated on disk — "` with **Reload** (adopts new baseline + reloads viewer keeping camera) and **Dismiss** (adopts new baseline without reloading).
 - Shared `ViewerBridge` component (bundle fetch, data-URL `SandboxedFrame`, theme/design/reload `postMessage` bridge, RPC request routing, Ask Hermes, polling, dirty banner) used by both `ViewerPane` and `Model3dDirectiveCard`.
 - `::model3d{design="<name>"}` transcript directive:
   - `import * as sdk from '@hermes/plugin-sdk'` namespace import; `sdk.TRANSCRIPT_DIRECTIVE_AREA` referenced only inside `typeof === 'string'` guard (older Desktop builds keep the pane and skip the directive).
-  - Shared `$paneSelectedDesign` atom (`sdk.atom`, feature-safe fallback) between `ViewerPane` and card; **Open in 3D pane** sets atom + calls `sdk.host.revealPane?.('bambu-lab:viewer')` (feature-detected).
+  - Shared `$paneSelectedDesign` atom (`sdk.atom`, feature-safe fallback) between `ViewerPane` and card; **Open in 3D pane** sets atom + calls `sdk.host.revealPane?.('3d-studio:viewer')` (feature-detected).
   - Strict design attribute validation `/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/` and rejects `..`; invalid/missing returns `null`.
   - Compact card (`height: 340px`, theme tokens) with header design name + **Open in 3D pane**, `sessionId` passed to `ViewerBridge` (Ask Hermes targets that chat).
-  - Viewer compact mode: `{source:'bambu-host', type:'design', design, compact:true}` collapses the parameter sidebar (`paramPanelOpen = false`); user can reopen Parameters or pin notes. Standalone also supports `?compact=1`.
+  - Viewer compact mode: `{source:'3d-studio-host', type:'design', design, compact:true}` collapses the parameter sidebar (`paramPanelOpen = false`); user can reopen Parameters or pin notes. Standalone also supports `?compact=1`.
 - Docs updated: `skills/3d-printing/SKILL.md` (Desktop 3D pane + `::model3d` instruction), `README.md` (tree + Desktop 3D Viewer section + split setup overview), this `docs/handoff.md`.
 
 ### Strict guardrails compliance
@@ -108,7 +108,7 @@ Relative to base `071d25c`:
 
 ## 3. Backend routes implemented
 
-Base path: `/api/plugins/bambu-lab` (router in `dashboard/plugin_api.py`; standalone tests mount the same prefix).
+Base path: `/api/plugins/3d-studio` (router in `dashboard/plugin_api.py`; standalone tests mount the same prefix).
 
 | Method | Path | Purpose | Error codes / statuses |
 |---|---|---|---|
@@ -137,11 +137,11 @@ All error bodies use the clean JSON shape `{"ok": false, "error": "<code>", "mes
 
 ## 4. Deviations from `docs/desktop-3d-viewer.md` & rationale
 
-1. **Dual-surface backend + data-URL `<SandboxedFrame>` over `ctx.rest` + `postMessage` (ADR-0001)** instead of the brief's direct gateway URL `<SandboxedFrame src={gatewayBase + '/api/plugins/bambu-lab/viewer?design=…'}>`.
+1. **Dual-surface backend + data-URL `<SandboxedFrame>` over `ctx.rest` + `postMessage` (ADR-0001)** instead of the brief's direct gateway URL `<SandboxedFrame src={gatewayBase + '/api/plugins/3d-studio/viewer?design=…'}>`.
    - Hermes gates every `/api/plugins/<id>/*` route behind auth; raw gateway URLs/credentials are not exposed to desktop plugins; opaque-origin iframes cannot attach gateway auth headers; remote VPS requests would 401.
    - The standard HTTP routes from the brief still exist for curl/standalone/webapp use; JSON endpoints `/viewer-bundle`, `/model/{name}?format=json`, `/model/{name}/meta` carry the same data over `ctx.rest`. Viewer HTML is loaded as `data:text/html;base64,…` with import-map entries rewritten to `data:text/javascript;base64,…` vendor modules.
 2. **Portable `plugin.json` without `plugin.yaml` (ADR-0002)**.
-   - Adding `plugin.yaml` would shadow `plugin.json` in Hermes's plugin loader and stop `mcp.json`/portable skills from loading; Hermes natively discovers `dashboard/manifest.json` + `dashboard/plugin_api.py` and `desktop/plugin.js` inside a `plugin.json`-only package. `dashboard/manifest.json` `"name"`, `plugin.json` `"name"` and desktop `id` are all `bambu-lab`.
+   - Adding `plugin.yaml` would shadow `plugin.json` in Hermes's plugin loader and stop `mcp.json`/portable skills from loading; Hermes natively discovers `dashboard/manifest.json` + `dashboard/plugin_api.py` and `desktop/plugin.js` inside a `plugin.json`-only package. `dashboard/manifest.json` `"name"`, `plugin.json` `"name"` and desktop `id` are all `3d-studio`.
 3. **Vendored `three@0.169.0` single-file ESM** (687,458 bytes, MIT, `VERSION.txt`) rather than `0.170.0` named in the brief.
    - Keeps a single-file ESM module that works both in the import map (`./static/three.module.min.js`) and inlined as a `data:` URL in `/viewer-bundle` (verified with STLLoader/OrbitControls and the full route smoke test). Upgrading later is a drop-in replacement of `three.module.min.js` + `VERSION.txt` (bundle cache keys on mtime).
 4. **Editable Source tab + debounced Auto-apply toggle** (`POST /design/{name}/source`, 400 ms debounce) beyond the brief's Apply/Save-only panel.
@@ -149,7 +149,7 @@ All error bodies use the clean JSON shape `{"ok": false, "error": "<code>", "mes
 5. **Additional supporting endpoints** not spelled out in the brief's route table:
    - `GET /model/{name}/meta` (auto-reload polling signature), `GET /viewer-bundle` (Desktop data-URL transport), `DELETE /notes/{name}/{note_id}` (notes deletion), `POST /design/{name}/source` (Source tab), and explicit catchall routes for `/model`, `/design`, `/notes` traversal paths.
 6. **No SSE/WebSocket streaming**: brief allowed "poll headers every 2 s (or backend SSE)"; implementation uses 2 s `ctx.setInterval` polling + `/model/{name}/meta` to comply with the sync-FastAPI/custom-surface guardrails (no `StreamingResponse`/`EventSourceResponse`/`.websocket(`).
-7. **Inline `::model3d` card compact mode**: `{source:'bambu-host', type:'design', design, compact:true}` collapses the parameter sidebar in `viewer.html`; clicking **Open in 3D pane** selects the design via shared atom and reveals `bambu-lab:viewer` when `host.revealPane` exists (feature-detected for older Desktop builds).
+7. **Inline `::model3d` card compact mode**: `{source:'3d-studio-host', type:'design', design, compact:true}` collapses the parameter sidebar in `viewer.html`; clicking **Open in 3D pane** selects the design via shared atom and reveals `3d-studio:viewer` when `host.revealPane` exists (feature-detected for older Desktop builds).
 8. **Read-only bundled example pin notes**: stored in viewer session memory (`unsaved — copy to workspace to persist`) rather than rejected, so M3 can be exercised on `test-cube` before copying. Copying to workspace lets the viewer migrate those local notes to `notes.json` via `notes-add` on the next writable load.
 
 ---
@@ -163,21 +163,21 @@ Copy only the desktop half (`desktop/plugin.js`) into the per-user Desktop plugi
 **PowerShell (from a Windows checkout of the repo):**
 
 ```powershell
-New-Item -ItemType Directory -Force -Path "$env:LOCALAPPDATA\hermes\desktop-plugins\bambu-lab" | Out-Null
-Copy-Item -Force .\desktop\plugin.js "$env:LOCALAPPDATA\hermes\desktop-plugins\bambu-lab\plugin.js"
-Get-Item "$env:LOCALAPPDATA\hermes\desktop-plugins\bambu-lab\plugin.js"
+New-Item -ItemType Directory -Force -Path "$env:LOCALAPPDATA\hermes\desktop-plugins\3d-studio" | Out-Null
+Copy-Item -Force .\desktop\plugin.js "$env:LOCALAPPDATA\hermes\desktop-plugins\3d-studio\plugin.js"
+Get-Item "$env:LOCALAPPDATA\hermes\desktop-plugins\3d-studio\plugin.js"
 ```
 
 **Or from the Linux repo/VPS over `scp` to Windows:**
 
 ```sh
-scp desktop/plugin.js '<windows-user>@<windows-host>:C:/Users/<windows-user>/AppData/Local/hermes/desktop-plugins/bambu-lab/plugin.js'
+scp desktop/plugin.js '<windows-user>@<windows-host>:C:/Users/<windows-user>/AppData/Local/hermes/desktop-plugins/3d-studio/plugin.js'
 ```
 
 Then in Hermes Desktop:
 1. Open **Settings → Plugins** (or save/reload plugins in the app; restart Desktop if it was not already watching the `desktop-plugins` root).
-2. Confirm **Bambu Lab 3D Viewer** (`bambu-lab`) is listed/enabled. If disabled, enable it.
-3. Open a chat and reveal the right-sidebar **3D** pane (pane id `bambu-lab:viewer`). Saving `plugin.js` again hot-reloads the desktop half.
+2. Confirm **3D Studio** (`3d-studio`) is listed/enabled. If disabled, enable it.
+3. Open a chat and reveal the right-sidebar **3D** pane (pane id `3d-studio:viewer`). Saving `plugin.js` again hot-reloads the desktop half.
 
 ### 5.2 Linux VPS gateway backend half install / enable
 
@@ -185,13 +185,13 @@ Run on the Linux VPS (same host as OpenSCAD and `$OPENSCAD_MCP_WORKSPACE`):
 
 ```sh
 # From a checkout of the repo:
-mkdir -p ~/.hermes/plugins/bambu-lab
-rsync -a --delete --exclude .git --exclude tests --exclude .pytest_cache ./ ~/.hermes/plugins/bambu-lab/
+mkdir -p ~/.hermes/plugins/3d-studio
+rsync -a --delete --exclude .git --exclude tests --exclude .pytest_cache ./ ~/.hermes/plugins/3d-studio/
 
 # Validate/doctor the installed copy, then enable the portable plugin:
-hermes plugins validate ~/.hermes/plugins/bambu-lab
-hermes plugins doctor ~/.hermes/plugins/bambu-lab
-hermes plugins enable bambu-lab
+hermes plugins validate ~/.hermes/plugins/3d-studio
+hermes plugins doctor ~/.hermes/plugins/3d-studio
+hermes plugins enable 3d-studio
 hermes plugins list
 ```
 
@@ -199,7 +199,7 @@ Alternative install path if you prefer Hermes's installer instead of the manual 
 
 ```sh
 hermes plugins install <repo>
-hermes plugins enable bambu-lab
+hermes plugins enable 3d-studio
 ```
 
 Set environment variables in `~/.hermes/.env` (env only — no secrets in `mcp.json`):
@@ -220,12 +220,12 @@ Reload MCP + gateway so the `openscad`/`bambu` MCP servers and the dashboard rou
 
 1. In Hermes chat, send `/reload mcp` (publishes `mcp__openscad__*` / `mcp__bambu__*`).
 2. Restart the gateway service: `hermes gateway restart`, then `hermes gateway status`.
-3. Hot-mount verification: if the running gateway supports plugin hot-mount, wait for the `bambu-lab` router to appear without restarting; otherwise the restart above mounts `dashboard/plugin_api.py` at `/api/plugins/bambu-lab/*`. The Desktop half authenticates through `ctx.rest`, so verify end-to-end in Desktop → 3D pane (the pane loading designs/status **Ready** proves the backend mount). For a direct local check of the router independent of gateway auth, the repo tests + uvicorn smoke below exercise every route.
+3. Hot-mount verification: if the running gateway supports plugin hot-mount, wait for the `3d-studio` router to appear without restarting; otherwise the restart above mounts `dashboard/plugin_api.py` at `/api/plugins/3d-studio/*`. The Desktop half authenticates through `ctx.rest`, so verify end-to-end in Desktop → 3D pane (the pane loading designs/status **Ready** proves the backend mount). For a direct local check of the router independent of gateway auth, the repo tests + uvicorn smoke below exercise every route.
 
 ### 5.3 M0–M4 verification checklist (Windows Desktop ↔ VPS)
 
 **M0 — skeleton**
-- [ ] `hermes plugins validate .` and `hermes plugins doctor .` pass in the repo (and on `~/.hermes/plugins/bambu-lab`).
+- [ ] `hermes plugins validate .` and `hermes plugins doctor .` pass in the repo (and on `~/.hermes/plugins/3d-studio`).
 - [ ] Right-sidebar **3D** pane appears in Desktop with toolbar/status bar/frame; if no designs exist yet, the spinning cube shows in the frame.
 - [ ] `ctx.rest` calls succeed (`Ready` status, no "3D backend unavailable"); toggle dark/light theme → viewer grid/cube/materials follow theme tokens.
 
@@ -233,7 +233,7 @@ Reload MCP + gateway so the `openscad`/`bambu` MCP servers and the dashboard rou
 - [ ] Design picker lists workspace designs; empty workspace shows `test-cube (bundled)` + `read-only` badge + **Copy to workspace**.
 - [ ] Select design → STL renders; orbit (drag), zoom (wheel), pan (right-drag), **Fit** and double-click re-fit; **Material** toggles Standard/Normal; **Edges** toggles CAD lines; HUD shows `W × D × H mm · N tris · V mm³ · watertight/open`.
 - [ ] Resize window narrow (`< 640px`): toolbar wraps/remains usable; **Parameters** toggle collapses/expands the right panel.
-- [ ] Backend-disabled fallback: disable `bambu-lab` on the gateway (or stop the backend) → existing frame/pane shows **"3D backend unavailable"** with **Retry**; re-enable + Retry recovers. No unhandled errors/stack traces.
+- [ ] Backend-disabled fallback: disable `3d-studio` on the gateway (or stop the backend) → existing frame/pane shows **"3D backend unavailable"** with **Retry**; re-enable + Retry recovers. No unhandled errors/stack traces.
 - [ ] Copy to workspace on bundled `test-cube` (even when already selected) reloads as writable (badge disappears, Source/params become editable).
 
 **M2 — parameters + source**
@@ -262,7 +262,7 @@ Reload MCP + gateway so the `openscad`/`bambu` MCP servers and the dashboard rou
 **M4 — auto-reload + directive**
 - [ ] Open a design in the 3D pane. From another process, modify the design via `openscad` MCP (`update_design`) or edit/replace its `.scad`/exported STL. With a clean viewer, the pane auto-reloads within ~2 s (camera stays put; design metadata in HUD updates).
 - [ ] Make an unsaved parameter tweak (or edit source) and trigger an external disk update → **"Updated on disk — Reload / Dismiss"** banner appears above the frame. **Dismiss** keeps edits and adopts the new baseline; **Reload** loads the disk version (camera preserved) and adopts the baseline. Saving via viewer/Copy to workspace does not trigger a false banner.
-- [ ] Hide/minimize/switch away from the `bambu-lab:viewer` pane (desktop build with `paneVisibility`) → polling skips while hidden; returning/shown resumes polling.
+- [ ] Hide/minimize/switch away from the `3d-studio:viewer` pane (desktop build with `paneVisibility`) → polling skips while hidden; returning/shown resumes polling.
 - [ ] In a chat where Hermes created/updated a design, have it emit a standalone paragraph:
   ```text
   ::model3d{design="test-cube"}
@@ -400,7 +400,7 @@ Output:
 
 ```text
 Plugin Doctor: <repo>
-  manifest: bambu-lab 0.1.0 (standalone)
+  manifest: 3d-studio 0.1.0 (standalone)
   OK: runtime discovery, manifest parsing, import, and registration passed
   registrations: 0 tool(s), 0 hook(s)
 ```
@@ -410,7 +410,7 @@ Plugin Doctor: <repo>
 Environment used:
 - Workspace: `/tmp/opencode/m4-smoke` (empty at start; populated via `/examples/test-cube/copy`).
 - OpenSCAD: `~/.local/bin/openscad` (`OpenSCAD version 2026.12.29`, Manifold backend).
-- Server: temporary `/tmp/opencode/run_m4_server.py` mounts `dashboard/plugin_api.py`'s router standalone under `/api/plugins/bambu-lab` on `127.0.0.1:18765`.
+- Server: temporary `/tmp/opencode/run_m4_server.py` mounts `dashboard/plugin_api.py`'s router standalone under `/api/plugins/3d-studio` on `127.0.0.1:18765`.
 
 Server start command:
 
@@ -423,7 +423,7 @@ python3 /tmp/opencode/run_m4_server.py
 **`GET /viewer`**
 
 ```sh
-curl -sS -D - -o /tmp/opencode/viewer.html http://127.0.0.1:18765/api/plugins/bambu-lab/viewer
+curl -sS -D - -o /tmp/opencode/viewer.html http://127.0.0.1:18765/api/plugins/3d-studio/viewer
 ```
 
 ```text
@@ -438,7 +438,7 @@ content-type: text/html; charset=utf-8
 **`GET /viewer-bundle`**
 
 ```sh
-curl -sS -o /tmp/opencode/viewer-bundle.json -w '%{http_code} %{size_download}\n' http://127.0.0.1:18765/api/plugins/bambu-lab/viewer-bundle
+curl -sS -o /tmp/opencode/viewer-bundle.json -w '%{http_code} %{size_download}\n' http://127.0.0.1:18765/api/plugins/3d-studio/viewer-bundle
 python3 -c "import json; d=json.load(open('/tmp/opencode/viewer-bundle.json')); print('ok=', d['ok'], 'version=', d['version'], 'html_bytes=', len(d['html']), 'data_urls=', d['html'].count('data:text/javascript;base64,'), 'static_refs=', d['html'].count('./static/'), 'http_refs=', d['html'].count('http://') + d['html'].count('https://'))"
 ```
 
@@ -450,7 +450,7 @@ ok= True version= 0.1.0 html_bytes= 1047974 data_urls= 3 static_refs= 0 http_ref
 **`GET /static/three.module.min.js`**
 
 ```sh
-curl -sS -D - -o /tmp/opencode/three.module.min.js http://127.0.0.1:18765/api/plugins/bambu-lab/static/three.module.min.js
+curl -sS -D - -o /tmp/opencode/three.module.min.js http://127.0.0.1:18765/api/plugins/3d-studio/static/three.module.min.js
 ```
 
 ```text
@@ -465,7 +465,7 @@ content-type: application/javascript; charset=utf-8
 **`GET /designs` (empty workspace fallback to bundled `test-cube`)**
 
 ```sh
-curl -sS http://127.0.0.1:18765/api/plugins/bambu-lab/designs
+curl -sS http://127.0.0.1:18765/api/plugins/3d-studio/designs
 ```
 
 ```json
@@ -475,7 +475,7 @@ curl -sS http://127.0.0.1:18765/api/plugins/bambu-lab/designs
 **`POST /examples/test-cube/copy`**
 
 ```sh
-curl -sS -w '\nHTTP %{http_code}\n' -X POST http://127.0.0.1:18765/api/plugins/bambu-lab/examples/test-cube/copy
+curl -sS -w '\nHTTP %{http_code}\n' -X POST http://127.0.0.1:18765/api/plugins/3d-studio/examples/test-cube/copy
 ```
 
 ```text
@@ -486,7 +486,7 @@ HTTP 200
 **`GET /design/test-cube`**
 
 ```sh
-curl -sS -o /tmp/opencode/design.json -w 'GET /design/test-cube -> HTTP %{http_code} %{size_download} bytes\n' http://127.0.0.1:18765/api/plugins/bambu-lab/design/test-cube
+curl -sS -o /tmp/opencode/design.json -w 'GET /design/test-cube -> HTTP %{http_code} %{size_download} bytes\n' http://127.0.0.1:18765/api/plugins/3d-studio/design/test-cube
 python3 -c "import json; d=json.load(open('/tmp/opencode/design.json')); print('ok=', d['ok'], 'readonly=', d['readonly'], 'params=', [(p['name'], p['value']) for p in d['params']], 'has_model=', d['has_model'])"
 ```
 
@@ -498,7 +498,7 @@ ok= True readonly= False params= [('width', 20), ('depth', 20), ('height', 15), 
 **`GET /model/test-cube` (raw STL)**
 
 ```sh
-curl -sS -D /tmp/opencode/model-headers.txt -o /tmp/opencode/model.stl -w 'GET /model/test-cube -> HTTP %{http_code} %{size_download} bytes\n' http://127.0.0.1:18765/api/plugins/bambu-lab/model/test-cube
+curl -sS -D /tmp/opencode/model-headers.txt -o /tmp/opencode/model.stl -w 'GET /model/test-cube -> HTTP %{http_code} %{size_download} bytes\n' http://127.0.0.1:18765/api/plugins/3d-studio/model/test-cube
 cat /tmp/opencode/model-headers.txt
 sha256sum /tmp/opencode/model.stl
 ```
@@ -520,7 +520,7 @@ content-type: application/sla
 **`GET /model/test-cube?format=json`**
 
 ```sh
-curl -sS -o /tmp/opencode/model.json -w 'GET /model/test-cube?format=json -> HTTP %{http_code} %{size_download} bytes\n' 'http://127.0.0.1:18765/api/plugins/bambu-lab/model/test-cube?format=json'
+curl -sS -o /tmp/opencode/model.json -w 'GET /model/test-cube?format=json -> HTTP %{http_code} %{size_download} bytes\n' 'http://127.0.0.1:18765/api/plugins/3d-studio/model/test-cube?format=json'
 python3 -c "import json; d=json.load(open('/tmp/opencode/model.json')); print('ok=', d['ok'], 'bbox_size=', d['bbox']['size'], 'triangles=', d['triangles'], 'watertight=', d['watertight'], 'volume=', round(d['volume'], 2), 'etag=', d['etag'])"
 ```
 
@@ -532,7 +532,7 @@ ok= True bbox_size= [20.0, 20.0, 15.0] triangles= 20 watertight= True volume= 54
 **`GET /model/test-cube/meta` (before edits)**
 
 ```sh
-curl -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:18765/api/plugins/bambu-lab/model/test-cube/meta
+curl -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:18765/api/plugins/3d-studio/model/test-cube/meta
 ```
 
 ```json
@@ -546,15 +546,15 @@ HTTP 200
 curl -sS -o /tmp/opencode/render.json -w 'POST /render width=35 -> HTTP %{http_code} %{time_total}s\n' \
   -X POST -H 'Content-Type: application/json' \
   -d '{"design":"test-cube","params":{"width":35}}' \
-  http://127.0.0.1:18765/api/plugins/bambu-lab/render
+  http://127.0.0.1:18765/api/plugins/3d-studio/render
 python3 -c "import json; d=json.load(open('/tmp/opencode/render.json')); print('ok=', d['ok'], 'bbox_size=', d['bbox']['size'], 'triangles=', d['triangles'], 'watertight=', d['watertight'], 'backend=', d['backend'], 'elapsed_ms=', d['elapsed_ms'], 'stl_url=', d['stl_url'])"
-curl -sS -o /tmp/opencode/design-after-render.json http://127.0.0.1:18765/api/plugins/bambu-lab/design/test-cube
+curl -sS -o /tmp/opencode/design-after-render.json http://127.0.0.1:18765/api/plugins/3d-studio/design/test-cube
 python3 -c "import json; d=json.load(open('/tmp/opencode/design-after-render.json')); print('after preview: width=', {p['name']: p['value'] for p in d['params']}['width'])"
 ```
 
 ```text
 POST /render width=35 -> HTTP 200 0.049151s
-ok= True bbox_size= [35.0, 20.0, 15.0] triangles= 20 watertight= True backend= manifold elapsed_ms= 22 stl_url= /api/plugins/bambu-lab/renders/0af3d4bb0e3df24b17af6663878048fa
+ok= True bbox_size= [35.0, 20.0, 15.0] triangles= 20 watertight= True backend= manifold elapsed_ms= 22 stl_url= /api/plugins/3d-studio/renders/0af3d4bb0e3df24b17af6663878048fa
 after preview: width= 20
 ```
 
@@ -564,10 +564,10 @@ after preview: width= 20
 curl -sS -o /tmp/opencode/save.json -w 'POST /save width=30 height=22 -> HTTP %{http_code} %{time_total}s\n' \
   -X POST -H 'Content-Type: application/json' \
   -d '{"design":"test-cube","params":{"width":30,"height":22}}' \
-  http://127.0.0.1:18765/api/plugins/bambu-lab/save
+  http://127.0.0.1:18765/api/plugins/3d-studio/save
 python3 -c "import json; d=json.load(open('/tmp/opencode/save.json')); print('ok=', d['ok'], 'design=', d['design'], 'bbox_size=', d['bbox']['size'], 'width_in_scad=', 'width = 30;' in d['scad'], 'height_in_scad=', 'height = 22;' in d['scad'], 'model_meta_etag=', d['model_meta']['etag'], 'elapsed_ms=', d['elapsed_ms'])"
-curl -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:18765/api/plugins/bambu-lab/model/test-cube/meta
-curl -sS -o /tmp/opencode/model-after-save.json -w 'GET /model/test-cube?format=json -> HTTP %{http_code}\n' 'http://127.0.0.1:18765/api/plugins/bambu-lab/model/test-cube?format=json'
+curl -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:18765/api/plugins/3d-studio/model/test-cube/meta
+curl -sS -o /tmp/opencode/model-after-save.json -w 'GET /model/test-cube?format=json -> HTTP %{http_code}\n' 'http://127.0.0.1:18765/api/plugins/3d-studio/model/test-cube?format=json'
 python3 -c "import json; d=json.load(open('/tmp/opencode/model-after-save.json')); print('after save: bbox_size=', d['bbox']['size'], 'etag=', d['etag'])"
 ```
 
@@ -586,7 +586,7 @@ after save: bbox_size= [30.0, 20.0, 22.0] etag= "e13a8689ff8fd573630370b0e651a61
 curl -sS -o /tmp/opencode/source-valid.json -w 'POST /design/test-cube/source (valid) -> HTTP %{http_code} %{time_total}s\n' \
   -X POST -H 'Content-Type: application/json' \
   -d '{"scad":"width = 42;\ndepth = 20;\nheight = 22;\nchamfer = true;\nlabel_style = \"clean\";\n$fn = 32;\ncube([width, depth, height]);\n"}' \
-  http://127.0.0.1:18765/api/plugins/bambu-lab/design/test-cube/source
+  http://127.0.0.1:18765/api/plugins/3d-studio/design/test-cube/source
 python3 -c "import json; d=json.load(open('/tmp/opencode/source-valid.json')); print('ok=', d['ok'], 'bbox_size=', d['bbox']['size'], 'width=', {p['name']: p['value'] for p in d['params']}['width'], 'model_meta_etag=', d['model_meta']['etag'])"
 ```
 
@@ -598,14 +598,14 @@ ok= True bbox_size= [42.0, 20.0, 22.0] width= 42 model_meta_etag= "484225a1e4bd3
 **`POST /design/test-cube/source` — invalid syntax → 422, previous STL preserved**
 
 ```sh
-curl -sS -o /tmp/opencode/model-before-bad.stl http://127.0.0.1:18765/api/plugins/bambu-lab/model/test-cube
+curl -sS -o /tmp/opencode/model-before-bad.stl http://127.0.0.1:18765/api/plugins/3d-studio/model/test-cube
 sha256sum /tmp/opencode/model-before-bad.stl
 curl -sS -w '\nHTTP %{http_code}\n' -X POST -H 'Content-Type: application/json' \
   -d '{"scad":"width = 42;\ncube([; // broken\n"}' \
-  http://127.0.0.1:18765/api/plugins/bambu-lab/design/test-cube/source
-curl -sS -o /tmp/opencode/model-after-bad.stl -w 'GET /model/test-cube after bad source -> HTTP %{http_code}\n' http://127.0.0.1:18765/api/plugins/bambu-lab/model/test-cube
+  http://127.0.0.1:18765/api/plugins/3d-studio/design/test-cube/source
+curl -sS -o /tmp/opencode/model-after-bad.stl -w 'GET /model/test-cube after bad source -> HTTP %{http_code}\n' http://127.0.0.1:18765/api/plugins/3d-studio/model/test-cube
 sha256sum /tmp/opencode/model-before-bad.stl /tmp/opencode/model-after-bad.stl
-curl -sS http://127.0.0.1:18765/api/plugins/bambu-lab/model/test-cube/meta
+curl -sS http://127.0.0.1:18765/api/plugins/3d-studio/model/test-cube/meta
 ```
 
 ```text
@@ -623,7 +623,7 @@ GET /model/test-cube after bad source -> HTTP 200
 ```sh
 curl -sS -w '\nHTTP %{http_code}\n' -X POST -H 'Content-Type: application/json' \
   -d '{"point":[12.4,-3.1,8.0],"text":"this edge digs into the basket"}' \
-  http://127.0.0.1:18765/api/plugins/bambu-lab/notes/test-cube
+  http://127.0.0.1:18765/api/plugins/3d-studio/notes/test-cube
 ```
 
 ```text
@@ -632,7 +632,7 @@ HTTP 201
 ```
 
 ```sh
-curl -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:18765/api/plugins/bambu-lab/notes/test-cube
+curl -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:18765/api/plugins/3d-studio/notes/test-cube
 ```
 
 ```text
@@ -641,7 +641,7 @@ HTTP 200
 ```
 
 ```sh
-curl -sS -w '\nHTTP %{http_code}\n' -X DELETE http://127.0.0.1:18765/api/plugins/bambu-lab/notes/test-cube/5c5fd203a5fc
+curl -sS -w '\nHTTP %{http_code}\n' -X DELETE http://127.0.0.1:18765/api/plugins/3d-studio/notes/test-cube/5c5fd203a5fc
 ```
 
 ```text
@@ -688,8 +688,8 @@ Clean teardown: `kill <uvicorn-pid>` (SIGTERM, exit 143) and `rm -rf /tmp/openco
 - [ ] Full unit/integration suite: `python3 -m pytest -v` → **all passed**.
 - [ ] `hermes plugins validate .` → Validation passed.
 - [ ] `hermes plugins doctor .` → OK.
-- [ ] On VPS installed copy (`~/.hermes/plugins/bambu-lab/`): `hermes plugins doctor ~/.hermes/plugins/bambu-lab`, `hermes plugins validate ~/.hermes/plugins/bambu-lab`, `hermes plugins enable bambu-lab`, `/reload mcp`, `hermes gateway restart`; confirm `OPENSCAD_PATH` + `OPENSCAD_MCP_WORKSPACE` in `~/.hermes/.env` and OpenSCAD Manifold available.
-- [ ] Copy `desktop/plugin.js` to Windows `%LOCALAPPDATA%\hermes\desktop-plugins\bambu-lab\plugin.js` (or `$HERMES_HOME\desktop-plugins\bambu-lab\plugin.js` if overridden); reload/enable in Desktop; run full §5.3 M0–M4 checklist including dark/light theme, narrow `< 640px`, backend-disabled fallback, `::model3d{design="test-cube"}`, Ask Hermes no-auto-send, pin notes persistence, auto-reload clean + dirty banner.
+- [ ] On VPS installed copy (`~/.hermes/plugins/3d-studio/`): `hermes plugins doctor ~/.hermes/plugins/3d-studio`, `hermes plugins validate ~/.hermes/plugins/3d-studio`, `hermes plugins enable 3d-studio`, `/reload mcp`, `hermes gateway restart`; confirm `OPENSCAD_PATH` + `OPENSCAD_MCP_WORKSPACE` in `~/.hermes/.env` and OpenSCAD Manifold available.
+- [ ] Copy `desktop/plugin.js` to Windows `%LOCALAPPDATA%\hermes\desktop-plugins\3d-studio\plugin.js` (or `$HERMES_HOME\desktop-plugins\3d-studio\plugin.js` if overridden); reload/enable in Desktop; run full §5.3 M0–M4 checklist including dark/light theme, narrow `< 640px`, backend-disabled fallback, `::model3d{design="test-cube"}`, Ask Hermes no-auto-send, pin notes persistence, auto-reload clean + dirty banner.
 - [ ] Confirm no secrets/tokens in repo or docs; vendored Three.js LICENSE/VERSION kept; README + SKILL + handoff accurate after any final fixes.
 - [ ] Capture Windows Desktop screenshots (pane, pin note + Ask Hermes, inline `::model3d` card) if required for the PR description; note they are not in this branch yet.
 - [ ] Final reviewer sign-off on the deviations in §4 (especially ADR-0001 data-URL transport, ADR-0002 no `plugin.yaml`, `three@0.169.0`, editable Source tab) and open questions in §7.

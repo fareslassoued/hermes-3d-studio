@@ -1,4 +1,4 @@
-"""Tests for the Bambu Lab gateway plugin API and standalone loading."""
+"""Tests for the 3D Studio gateway plugin API and standalone loading."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 API_PATH = ROOT / "dashboard" / "plugin_api.py"
 
 
-def load_plugin_api_standalone(module_name: str = "hermes_dashboard_plugin_bambu_lab_test"):
+def load_plugin_api_standalone(module_name: str = "hermes_dashboard_plugin_3d_studio_test"):
     """Load plugin_api.py the same way Hermes does: by path, package-less."""
     dashboard_dir = str((ROOT / "dashboard").resolve())
     saved_path = list(sys.path)
@@ -41,19 +41,19 @@ def api_module():
 @pytest.fixture()
 def client(api_module):
     app = FastAPI()
-    app.include_router(api_module.router, prefix="/api/plugins/bambu-lab")
+    app.include_router(api_module.router, prefix="/api/plugins/3d-studio")
     return TestClient(app)
 
 
 def test_manifest_contract():
     manifest = json.loads((ROOT / "dashboard" / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest == {"name": "bambu-lab", "api": "plugin_api.py"}
+    assert manifest == {"name": "3d-studio", "api": "plugin_api.py"}
 
 
 def test_standalone_load_exports_router_without_dashboard_on_sys_path():
     dashboard_dir = (ROOT / "dashboard").resolve()
     assert str(dashboard_dir) not in [str(Path(p).resolve()) for p in sys.path if p]
-    module = load_plugin_api_standalone("hermes_dashboard_plugin_bambu_lab_standalone_check")
+    module = load_plugin_api_standalone("hermes_dashboard_plugin_3d_studio_standalone_check")
     assert hasattr(module, "router")
     paths = {route.path for route in module.router.routes}
     assert "/viewer" in paths
@@ -62,7 +62,7 @@ def test_standalone_load_exports_router_without_dashboard_on_sys_path():
 
 
 def test_viewer_route_headers_and_html(client):
-    resp = client.get("/api/plugins/bambu-lab/viewer")
+    resp = client.get("/api/plugins/3d-studio/viewer")
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/html")
     assert "charset=utf-8" in resp.headers["content-type"].lower()
@@ -78,18 +78,18 @@ def test_viewer_route_headers_and_html(client):
 
 def test_static_vendor_allowlist_and_content_types(client):
     for name in ("three.module.min.js", "STLLoader.js", "OrbitControls.js"):
-        resp = client.get(f"/api/plugins/bambu-lab/static/{name}")
+        resp = client.get(f"/api/plugins/3d-studio/static/{name}")
         assert resp.status_code == 200
         ct = resp.headers["content-type"]
         assert ct.startswith("application/javascript")
         assert "charset=utf-8" in ct.lower()
         assert len(resp.content) > 100
     for name in ("LICENSE", "VERSION.txt"):
-        resp = client.get(f"/api/plugins/bambu-lab/static/{name}")
+        resp = client.get(f"/api/plugins/3d-studio/static/{name}")
         assert resp.status_code == 200
         assert resp.text
 
-    resp = client.get("/api/plugins/bambu-lab/static/viewer-tools.js")
+    resp = client.get("/api/plugins/3d-studio/static/viewer-tools.js")
     assert resp.status_code == 200
     ct = resp.headers["content-type"]
     assert ct.startswith("application/javascript")
@@ -98,14 +98,14 @@ def test_static_vendor_allowlist_and_content_types(client):
 
 
 def test_static_unknown_and_traversal_are_json_404(client):
-    resp = client.get("/api/plugins/bambu-lab/static/unknown.js")
+    resp = client.get("/api/plugins/3d-studio/static/unknown.js")
     assert resp.status_code == 404
     data = resp.json()
     assert data["ok"] is False
     assert data["error"] == "not_found"
     assert "message" in data
 
-    resp = client.get("/api/plugins/bambu-lab/static/..%2Fplugin_api.py")
+    resp = client.get("/api/plugins/3d-studio/static/..%2Fplugin_api.py")
     assert resp.status_code == 404
     data = resp.json()
     assert data["ok"] is False
@@ -113,7 +113,7 @@ def test_static_unknown_and_traversal_are_json_404(client):
 
 
 def test_viewer_bundle_inlines_vendored_modules_without_external_urls(client):
-    resp = client.get("/api/plugins/bambu-lab/viewer-bundle")
+    resp = client.get("/api/plugins/3d-studio/viewer-bundle")
     assert resp.status_code == 200
     data = resp.json()
     assert data["ok"] is True
@@ -143,8 +143,8 @@ def test_viewer_bundle_inlines_vendored_modules_without_external_urls(client):
 
 
 def test_viewer_bundle_stable_and_cached(client):
-    first = client.get("/api/plugins/bambu-lab/viewer-bundle").json()
-    second = client.get("/api/plugins/bambu-lab/viewer-bundle").json()
+    first = client.get("/api/plugins/3d-studio/viewer-bundle").json()
+    second = client.get("/api/plugins/3d-studio/viewer-bundle").json()
     assert first["html"] == second["html"]
     assert first["version"] == second["version"]
 
@@ -154,7 +154,7 @@ def test_viewer_bundle_stable_and_cached(client):
 
 def test_designs_empty_workspace_falls_back_to_bundled(client, workspace_env, monkeypatch):
     monkeypatch.setenv("OPENSCAD_PATH", str(workspace_env.parent / "missing-openscad"))
-    resp = client.get("/api/plugins/bambu-lab/designs")
+    resp = client.get("/api/plugins/3d-studio/designs")
     assert resp.status_code == 200
     data = resp.json()
     assert data["ok"] is True
@@ -167,7 +167,7 @@ def test_designs_empty_workspace_falls_back_to_bundled(client, workspace_env, mo
 
 
 def test_designs_lists_workspace_and_include_examples(client, examples_workspace):
-    resp = client.get("/api/plugins/bambu-lab/designs")
+    resp = client.get("/api/plugins/3d-studio/designs")
     assert resp.status_code == 200
     data = resp.json()
     assert data["workspace_empty"] is False
@@ -178,7 +178,7 @@ def test_designs_lists_workspace_and_include_examples(client, examples_workspace
     other = examples_workspace / "funnel"
     (other / "exports").mkdir(parents=True)
     (other / "funnel.scad").write_text("cube(5);\n", encoding="utf-8")
-    resp = client.get("/api/plugins/bambu-lab/designs?include_examples=1")
+    resp = client.get("/api/plugins/3d-studio/designs?include_examples=1")
     assert resp.status_code == 200
     data = resp.json()
     assert [d["name"] for d in data["designs"]] == ["funnel", "test-cube"]
@@ -186,7 +186,7 @@ def test_designs_lists_workspace_and_include_examples(client, examples_workspace
 
 
 def test_copy_example_endpoint(client, workspace_env):
-    resp = client.post("/api/plugins/bambu-lab/examples/test-cube/copy")
+    resp = client.post("/api/plugins/3d-studio/examples/test-cube/copy")
     assert resp.status_code == 200
     data = resp.json()
     assert data["ok"] is True
@@ -194,20 +194,20 @@ def test_copy_example_endpoint(client, workspace_env):
     assert (workspace_env / "test-cube" / "test-cube.scad").is_file()
     assert (workspace_env / "test-cube" / "exports" / "test-cube.stl").is_file()
 
-    resp = client.post("/api/plugins/bambu-lab/examples/test-cube/copy")
+    resp = client.post("/api/plugins/3d-studio/examples/test-cube/copy")
     assert resp.status_code == 409
     assert resp.json()["error"] == "design_exists"
 
-    resp = client.post("/api/plugins/bambu-lab/examples/unknown/copy")
+    resp = client.post("/api/plugins/3d-studio/examples/unknown/copy")
     assert resp.status_code == 404
     assert resp.json()["error"] == "unknown_example"
 
-    resp = client.post("/api/plugins/bambu-lab/examples/bad..name/copy")
+    resp = client.post("/api/plugins/3d-studio/examples/bad..name/copy")
     assert resp.status_code == 400
 
 
 def test_model_raw_json_and_meta(client, workspace_env):
-    raw = client.get("/api/plugins/bambu-lab/model/test-cube")
+    raw = client.get("/api/plugins/3d-studio/model/test-cube")
     assert raw.status_code == 200
     assert raw.headers["content-type"].startswith(("application/sla", "model/stl"))
     assert raw.headers["cache-control"] == "no-store"
@@ -216,7 +216,7 @@ def test_model_raw_json_and_meta(client, workspace_env):
     expected = (ROOT / "examples" / "test-cube.stl").read_bytes()
     assert raw.content == expected
 
-    meta_resp = client.get("/api/plugins/bambu-lab/model/test-cube/meta")
+    meta_resp = client.get("/api/plugins/3d-studio/model/test-cube/meta")
     assert meta_resp.status_code == 200
     meta = meta_resp.json()
     assert meta["ok"] is True
@@ -228,7 +228,7 @@ def test_model_raw_json_and_meta(client, workspace_env):
     assert meta["etag"] == raw.headers["etag"]
     assert meta["scad_mtime_ms"] is not None
 
-    json_resp = client.get("/api/plugins/bambu-lab/model/test-cube?format=json")
+    json_resp = client.get("/api/plugins/3d-studio/model/test-cube?format=json")
     assert json_resp.status_code == 200
     data = json_resp.json()
     assert data["ok"] is True
@@ -244,9 +244,9 @@ def test_model_raw_json_and_meta(client, workspace_env):
 
 def test_model_traversal_names_are_clean_400_json(client, workspace_env):
     for path in (
-        "/api/plugins/bambu-lab/model/bad..name",
-        "/api/plugins/bambu-lab/model/bad%5Cname/meta",
-        "/api/plugins/bambu-lab/model/bad..name?format=json",
+        "/api/plugins/3d-studio/model/bad..name",
+        "/api/plugins/3d-studio/model/bad%5Cname/meta",
+        "/api/plugins/3d-studio/model/bad..name?format=json",
     ):
         resp = client.get(path)
         assert resp.status_code == 400, path
@@ -255,15 +255,15 @@ def test_model_traversal_names_are_clean_400_json(client, workspace_env):
         assert data["error"] == "invalid_name"
         assert "message" in data
 
-    resp = client.get("/api/plugins/bambu-lab/model/nested/extra/path")
+    resp = client.get("/api/plugins/3d-studio/model/nested/extra/path")
     assert resp.status_code == 400
     assert resp.json()["ok"] is False
 
 
 def test_model_json_size_cap(client, workspace_env, monkeypatch):
-    ds = sys.modules["hermes_bambu_lab_design_store"]
+    ds = sys.modules["hermes_3d_studio_design_store"]
     monkeypatch.setattr(ds, "MAX_JSON_MODEL_BYTES", 10)
-    resp = client.get("/api/plugins/bambu-lab/model/test-cube?format=json")
+    resp = client.get("/api/plugins/3d-studio/model/test-cube?format=json")
     assert resp.status_code == 413
     data = resp.json()
     assert data["ok"] is False
@@ -271,7 +271,7 @@ def test_model_json_size_cap(client, workspace_env, monkeypatch):
 
 
 def test_design_info_route_read_only_source(client, workspace_env):
-    resp = client.get("/api/plugins/bambu-lab/design/test-cube")
+    resp = client.get("/api/plugins/3d-studio/design/test-cube")
     assert resp.status_code == 200
     data = resp.json()
     assert data["ok"] is True
@@ -281,11 +281,11 @@ def test_design_info_route_read_only_source(client, workspace_env):
     assert data["has_model"] is True
     assert data["model_meta"]["has_model"] is True
 
-    resp = client.get("/api/plugins/bambu-lab/design/nope")
+    resp = client.get("/api/plugins/3d-studio/design/nope")
     assert resp.status_code == 404
     assert resp.json()["error"] == "design_not_found"
 
-    resp = client.get("/api/plugins/bambu-lab/design/bad..name")
+    resp = client.get("/api/plugins/3d-studio/design/bad..name")
     assert resp.status_code == 400
     assert resp.json()["error"] == "invalid_name"
 
@@ -294,7 +294,7 @@ def test_model_meta_no_model_workspace_design(client, workspace_env):
     design = workspace_env / "bare"
     design.mkdir(parents=True)
     (design / "bare.scad").write_text("cube(3);\n", encoding="utf-8")
-    resp = client.get("/api/plugins/bambu-lab/model/bare/meta")
+    resp = client.get("/api/plugins/3d-studio/model/bare/meta")
     assert resp.status_code == 200
     data = resp.json()
     assert data["has_model"] is False
@@ -302,7 +302,7 @@ def test_model_meta_no_model_workspace_design(client, workspace_env):
     assert data["size"] == 0
     assert data["filename"] is None
 
-    resp = client.get("/api/plugins/bambu-lab/model/bare")
+    resp = client.get("/api/plugins/3d-studio/model/bare")
     assert resp.status_code == 404
     assert resp.json()["error"] == "no_model"
 
@@ -310,11 +310,11 @@ def test_model_meta_no_model_workspace_design(client, workspace_env):
 # ── M2: SCAD parameters, OpenSCAD render/save/source ───────────────────────
 
 def require_live_openscad(monkeypatch):
-    ds = sys.modules.get("hermes_bambu_lab_design_store")
+    ds = sys.modules.get("hermes_3d_studio_design_store")
     if ds is None:
-        module = load_plugin_api_standalone("hermes_dashboard_plugin_bambu_lab_openscad_lookup")
+        module = load_plugin_api_standalone("hermes_dashboard_plugin_3d_studio_openscad_lookup")
         ds = getattr(module, "design_store", None) or sys.modules.get(
-            "hermes_bambu_lab_design_store"
+            "hermes_3d_studio_design_store"
         )
     binary = ds.resolve_openscad_binary() if ds is not None else None
     if not binary:
@@ -356,7 +356,7 @@ sys.exit(2)
 
 
 def test_design_endpoint_includes_parsed_params(client, workspace_env):
-    resp = client.get("/api/plugins/bambu-lab/design/test-cube")
+    resp = client.get("/api/plugins/3d-studio/design/test-cube")
     assert resp.status_code == 200
     data = resp.json()
     params = {p["name"]: p for p in data["params"]}
@@ -371,7 +371,7 @@ def test_design_endpoint_includes_parsed_params(client, workspace_env):
 
 def test_render_missing_openscad_and_timeout_are_clean_json(client, workspace_env, tmp_path, monkeypatch):
     monkeypatch.setenv("OPENSCAD_PATH", str(tmp_path / "missing-openscad"))
-    resp = client.post("/api/plugins/bambu-lab/render", json={"design": "test-cube", "params": {}})
+    resp = client.post("/api/plugins/3d-studio/render", json={"design": "test-cube", "params": {}})
     assert resp.status_code == 503
     data = resp.json()
     assert data["ok"] is False
@@ -381,7 +381,7 @@ def test_render_missing_openscad_and_timeout_are_clean_json(client, workspace_en
     slow = write_fake_openscad(tmp_path, "sleep")
     monkeypatch.setenv("OPENSCAD_PATH", str(slow))
     monkeypatch.setenv("OPENSCAD_RENDER_TIMEOUT", "0.25")
-    resp = client.post("/api/plugins/bambu-lab/render", json={"design": "test-cube", "params": {}})
+    resp = client.post("/api/plugins/3d-studio/render", json={"design": "test-cube", "params": {}})
     assert resp.status_code == 504
     data = resp.json()
     assert data["ok"] is False
@@ -389,25 +389,25 @@ def test_render_missing_openscad_and_timeout_are_clean_json(client, workspace_en
 
     ok = write_fake_openscad(tmp_path, "ok")
     monkeypatch.setenv("OPENSCAD_PATH", str(ok))
-    resp = client.post("/api/plugins/bambu-lab/render", json={"design": "test-cube", "params": {"width": 33}})
+    resp = client.post("/api/plugins/3d-studio/render", json={"design": "test-cube", "params": {"width": 33}})
     assert resp.status_code == 200
     data = resp.json()
     assert data["ok"] is True
-    assert data["stl_url"].startswith("/api/plugins/bambu-lab/renders/")
+    assert data["stl_url"].startswith("/api/plugins/3d-studio/renders/")
     token = data["stl_url"].rsplit("/", 1)[-1]
     assert len(token) == 32
-    render_resp = client.get(f"/api/plugins/bambu-lab/renders/{token}")
+    render_resp = client.get(f"/api/plugins/3d-studio/renders/{token}")
     assert render_resp.status_code == 200
     assert render_resp.headers["content-type"].startswith(("application/sla", "model/stl"))
     assert render_resp.content == base64.b64decode(data["stl_base64"])
 
-    assert client.get("/api/plugins/bambu-lab/renders/not-a-token").status_code == 400
-    assert client.get("/api/plugins/bambu-lab/renders/" + "0" * 32).status_code == 404
+    assert client.get("/api/plugins/3d-studio/renders/not-a-token").status_code == 400
+    assert client.get("/api/plugins/3d-studio/renders/" + "0" * 32).status_code == 404
 
 
 def test_live_render_save_and_edit_source(client, workspace_env, monkeypatch):
     require_live_openscad(monkeypatch)
-    resp = client.post("/api/plugins/bambu-lab/examples/test-cube/copy")
+    resp = client.post("/api/plugins/3d-studio/examples/test-cube/copy")
     assert resp.status_code == 200
     design_dir = workspace_env / "test-cube"
     scad_path = design_dir / "test-cube.scad"
@@ -417,7 +417,7 @@ def test_live_render_save_and_edit_source(client, workspace_env, monkeypatch):
 
     # Preview render changes params without touching .scad or exports/.
     resp = client.post(
-        "/api/plugins/bambu-lab/render",
+        "/api/plugins/3d-studio/render",
         json={"design": "test-cube", "params": {"width": 35, "height": 25}},
     )
     assert resp.status_code == 200, resp.text
@@ -431,11 +431,11 @@ def test_live_render_save_and_edit_source(client, workspace_env, monkeypatch):
     assert scad_path.read_text(encoding="utf-8") == original_scad
     assert export_path.read_bytes() == original_stl
 
-    meta_before = client.get("/api/plugins/bambu-lab/model/test-cube/meta").json()
+    meta_before = client.get("/api/plugins/3d-studio/model/test-cube/meta").json()
 
     # Save rewrites only parameter literals and promotes a fresh export.
     resp = client.post(
-        "/api/plugins/bambu-lab/save",
+        "/api/plugins/3d-studio/save",
         json={"design": "test-cube", "params": {"width": 30, "height": 22}},
     )
     assert resp.status_code == 200, resp.text
@@ -454,16 +454,16 @@ def test_live_render_save_and_edit_source(client, workspace_env, monkeypatch):
     assert saved["stl_url"].endswith("/model/test-cube")
     assert base64.b64decode(saved["stl_base64"]) == export_path.read_bytes()
     assert saved["model_meta"]["has_model"] is True
-    meta_after = client.get("/api/plugins/bambu-lab/model/test-cube/meta").json()
+    meta_after = client.get("/api/plugins/3d-studio/model/test-cube/meta").json()
     assert meta_after["etag"] != meta_before["etag"]
     assert meta_after["size"] == export_path.stat().st_size
 
-    model_json = client.get("/api/plugins/bambu-lab/model/test-cube?format=json").json()
+    model_json = client.get("/api/plugins/3d-studio/model/test-cube?format=json").json()
     assert model_json["bbox"]["size"] == pytest.approx([30.0, 20.0, 22.0], abs=1e-4)
 
     # Editable Source tab save.
     edited = saved["scad"].replace("width = 30;", "width = 42;")
-    resp = client.post("/api/plugins/bambu-lab/design/test-cube/source", json={"scad": edited})
+    resp = client.post("/api/plugins/3d-studio/design/test-cube/source", json={"scad": edited})
     assert resp.status_code == 200, resp.text
     source_saved = resp.json()
     assert source_saved["ok"] is True
@@ -473,14 +473,14 @@ def test_live_render_save_and_edit_source(client, workspace_env, monkeypatch):
 
 def test_source_syntax_error_is_422_and_preserves_last_valid_export(client, workspace_env, monkeypatch):
     require_live_openscad(monkeypatch)
-    assert client.post("/api/plugins/bambu-lab/examples/test-cube/copy").status_code == 200
+    assert client.post("/api/plugins/3d-studio/examples/test-cube/copy").status_code == 200
     design_dir = workspace_env / "test-cube"
     export_path = design_dir / "exports" / "test-cube.stl"
     good_stl = export_path.read_bytes()
     original_scad = (design_dir / "test-cube.scad").read_text(encoding="utf-8")
     bad_source = original_scad.replace("width = 20;", "width = 24;") + "\ncube([; // broken\n"
 
-    resp = client.post("/api/plugins/bambu-lab/design/test-cube/source", json={"scad": bad_source})
+    resp = client.post("/api/plugins/3d-studio/design/test-cube/source", json={"scad": bad_source})
     assert resp.status_code == 422
     data = resp.json()
     assert data["ok"] is False
@@ -491,46 +491,46 @@ def test_source_syntax_error_is_422_and_preserves_last_valid_export(client, work
     assert export_path.read_bytes() == good_stl
     assert (design_dir / "test-cube.scad").read_text(encoding="utf-8") == bad_source
     # The raw model route keeps serving the last valid mesh.
-    raw = client.get("/api/plugins/bambu-lab/model/test-cube")
+    raw = client.get("/api/plugins/3d-studio/model/test-cube")
     assert raw.status_code == 200
     assert raw.content == good_stl
 
 
 def test_readonly_save_source_and_validation_errors(client, workspace_env):
-    resp = client.post("/api/plugins/bambu-lab/save", json={"design": "test-cube", "params": {"width": 30}})
+    resp = client.post("/api/plugins/3d-studio/save", json={"design": "test-cube", "params": {"width": 30}})
     assert resp.status_code == 400
     assert resp.json()["error"] == "readonly_design"
 
     resp = client.post(
-        "/api/plugins/bambu-lab/design/test-cube/source",
+        "/api/plugins/3d-studio/design/test-cube/source",
         json={"scad": "width = 30;\n"},
     )
     assert resp.status_code == 400
     assert resp.json()["error"] == "readonly_design"
 
-    assert client.post("/api/plugins/bambu-lab/examples/test-cube/copy").status_code == 200
+    assert client.post("/api/plugins/3d-studio/examples/test-cube/copy").status_code == 200
     resp = client.post(
-        "/api/plugins/bambu-lab/design/test-cube/source",
+        "/api/plugins/3d-studio/design/test-cube/source",
         json={"scad": "cube(1);\x00"},
     )
     assert resp.status_code == 400
     assert resp.json()["error"] == "invalid_source"
     resp = client.post(
-        "/api/plugins/bambu-lab/design/test-cube/source",
+        "/api/plugins/3d-studio/design/test-cube/source",
         json={"scad": "x" * (512 * 1024 + 1)},
     )
     assert resp.status_code == 413
     assert resp.json()["error"] == "source_too_large"
 
-    resp = client.post("/api/plugins/bambu-lab/render", json={"design": "test-cube", "params": {"bad key": 1}})
+    resp = client.post("/api/plugins/3d-studio/render", json={"design": "test-cube", "params": {"bad key": 1}})
     assert resp.status_code == 400
     assert resp.json()["error"] == "invalid_params"
 
-    resp = client.post("/api/plugins/bambu-lab/render", json={"params": {}})
+    resp = client.post("/api/plugins/3d-studio/render", json={"params": {}})
     assert resp.status_code == 400
     assert resp.json()["error"] == "invalid_design"
 
-    resp = client.post("/api/plugins/bambu-lab/render")
+    resp = client.post("/api/plugins/3d-studio/render")
     assert resp.status_code == 400
     assert resp.json()["error"] == "invalid_payload"
 
@@ -540,7 +540,7 @@ def test_live_bundled_readonly_preview_works_without_touching_example(client, wo
     example_scad = (ROOT / "examples" / "test-cube.scad").read_bytes()
     example_stl = (ROOT / "examples" / "test-cube.stl").read_bytes()
     resp = client.post(
-        "/api/plugins/bambu-lab/render",
+        "/api/plugins/3d-studio/render",
         json={"design": "test-cube", "params": {"width": 31, "height": 17}},
     )
     assert resp.status_code == 200, resp.text
@@ -555,12 +555,12 @@ def test_auto_render_creates_preview_for_scad_only_design(client, workspace_env,
     design.mkdir(parents=True)
     (design / "auto.scad").write_text("cube([12, 8, 6]);\n", encoding="utf-8")
 
-    resp = client.get("/api/plugins/bambu-lab/model/auto?format=json")
+    resp = client.get("/api/plugins/3d-studio/model/auto?format=json")
     assert resp.status_code == 404
     assert resp.json()["error"] == "no_model"
 
     require_live_openscad(monkeypatch)
-    resp = client.get("/api/plugins/bambu-lab/model/auto?format=json&auto_render=1")
+    resp = client.get("/api/plugins/3d-studio/model/auto?format=json&auto_render=1")
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert data["ok"] is True
@@ -571,7 +571,7 @@ def test_auto_render_creates_preview_for_scad_only_design(client, workspace_env,
     assert not (design / "exports" / "auto.stl").exists()
 
     monkeypatch.setenv("OPENSCAD_PATH", str(workspace_env.parent / "missing-openscad"))
-    resp = client.get("/api/plugins/bambu-lab/model/auto?format=json&auto_render=1")
+    resp = client.get("/api/plugins/3d-studio/model/auto?format=json&auto_render=1")
     assert resp.status_code == 503
     assert resp.json()["error"] == "openscad_not_found"
 
@@ -580,29 +580,29 @@ def test_auto_render_creates_preview_for_scad_only_design(client, workspace_env,
 
 
 def test_notes_routes_crud_validation_and_traversal(client, workspace_env):
-    resp = client.get("/api/plugins/bambu-lab/notes/test-cube")
+    resp = client.get("/api/plugins/3d-studio/notes/test-cube")
     assert resp.status_code == 200
     assert resp.json() == {"ok": True, "design": "test-cube", "readonly": True, "notes": []}
 
     resp = client.post(
-        "/api/plugins/bambu-lab/notes/test-cube",
+        "/api/plugins/3d-studio/notes/test-cube",
         json={"point": [0, 0, 0], "text": "hi"},
     )
     assert resp.status_code == 400
     assert resp.json()["error"] == "readonly_design"
 
-    resp = client.delete("/api/plugins/bambu-lab/notes/test-cube/abc123")
+    resp = client.delete("/api/plugins/3d-studio/notes/test-cube/abc123")
     assert resp.status_code == 400
     assert resp.json()["error"] == "readonly_design"
 
-    assert client.post("/api/plugins/bambu-lab/examples/test-cube/copy").status_code == 200
-    resp = client.get("/api/plugins/bambu-lab/notes/test-cube")
+    assert client.post("/api/plugins/3d-studio/examples/test-cube/copy").status_code == 200
+    resp = client.get("/api/plugins/3d-studio/notes/test-cube")
     assert resp.status_code == 200
     assert resp.json()["readonly"] is False
     assert resp.json()["notes"] == []
 
     resp = client.post(
-        "/api/plugins/bambu-lab/notes/test-cube",
+        "/api/plugins/3d-studio/notes/test-cube",
         json={"point": [12.3456, -3.1, 8], "text": "  edge digs  ", "author": "fares"},
     )
     assert resp.status_code == 201
@@ -616,7 +616,7 @@ def test_notes_routes_crud_validation_and_traversal(client, workspace_env):
     assert data["notes"] == [note]
     assert (workspace_env / "test-cube" / "notes.json").is_file()
 
-    resp = client.get("/api/plugins/bambu-lab/notes/test-cube")
+    resp = client.get("/api/plugins/3d-studio/notes/test-cube")
     assert resp.status_code == 200
     assert resp.json()["notes"] == [note]
 
@@ -627,43 +627,43 @@ def test_notes_routes_crud_validation_and_traversal(client, workspace_env):
         {"point": [1, 2, 3], "text": "   "},
         {"point": [1, 2, 3], "text": "x" * 2001},
     ):
-        resp = client.post("/api/plugins/bambu-lab/notes/test-cube", json=body)
+        resp = client.post("/api/plugins/3d-studio/notes/test-cube", json=body)
         assert resp.status_code == 400
         assert resp.json()["ok"] is False
-    resp = client.post("/api/plugins/bambu-lab/notes/test-cube", json=["not", "object"])
+    resp = client.post("/api/plugins/3d-studio/notes/test-cube", json=["not", "object"])
     assert resp.status_code == 400
 
-    resp = client.delete("/api/plugins/bambu-lab/notes/test-cube/bad%20id")
+    resp = client.delete("/api/plugins/3d-studio/notes/test-cube/bad%20id")
     assert resp.status_code == 400
     assert resp.json()["error"] == "invalid_note_id"
 
-    resp = client.delete(f"/api/plugins/bambu-lab/notes/test-cube/{note['id']}")
+    resp = client.delete(f"/api/plugins/3d-studio/notes/test-cube/{note['id']}")
     assert resp.status_code == 200
     assert resp.json()["deleted"] == note["id"]
     assert resp.json()["notes"] == []
-    resp = client.delete(f"/api/plugins/bambu-lab/notes/test-cube/{note['id']}")
+    resp = client.delete(f"/api/plugins/3d-studio/notes/test-cube/{note['id']}")
     assert resp.status_code == 404
     assert resp.json()["error"] == "note_not_found"
 
     for method, path in (
-        ("get", "/api/plugins/bambu-lab/notes/bad..name"),
-        ("get", "/api/plugins/bambu-lab/notes/nested/extra/path"),
-        ("post", "/api/plugins/bambu-lab/notes/nested/extra/path"),
-        ("delete", "/api/plugins/bambu-lab/notes/nested/extra/path"),
+        ("get", "/api/plugins/3d-studio/notes/bad..name"),
+        ("get", "/api/plugins/3d-studio/notes/nested/extra/path"),
+        ("post", "/api/plugins/3d-studio/notes/nested/extra/path"),
+        ("delete", "/api/plugins/3d-studio/notes/nested/extra/path"),
     ):
         resp = getattr(client, method)(path)
         assert resp.status_code == 400, (method, path)
         assert resp.json()["ok"] is False
         assert resp.json()["error"] == "invalid_name"
-    resp = client.delete("/api/plugins/bambu-lab/notes/bad..name/abc123")
+    resp = client.delete("/api/plugins/3d-studio/notes/bad..name/abc123")
     assert resp.status_code == 400
     assert resp.json()["error"] == "invalid_name"
-    resp = client.get("/api/plugins/bambu-lab/notes/missing")
+    resp = client.get("/api/plugins/3d-studio/notes/missing")
     assert resp.status_code == 404
     assert resp.json()["error"] == "design_not_found"
 
     (workspace_env / "test-cube" / "notes.json").write_text("{broken", encoding="utf-8")
-    resp = client.get("/api/plugins/bambu-lab/notes/test-cube")
+    resp = client.get("/api/plugins/3d-studio/notes/test-cube")
     assert resp.status_code == 422
     assert resp.json()["ok"] is False
     assert resp.json()["error"] == "invalid_notes"
@@ -672,31 +672,31 @@ def test_notes_routes_crud_validation_and_traversal(client, workspace_env):
 def test_notes_survive_render_and_save(client, workspace_env, tmp_path, monkeypatch):
     script = write_fake_openscad(tmp_path, "ok")
     monkeypatch.setenv("OPENSCAD_PATH", str(script))
-    assert client.post("/api/plugins/bambu-lab/examples/test-cube/copy").status_code == 200
+    assert client.post("/api/plugins/3d-studio/examples/test-cube/copy").status_code == 200
     add = client.post(
-        "/api/plugins/bambu-lab/notes/test-cube",
+        "/api/plugins/3d-studio/notes/test-cube",
         json={"point": [1, 2, 3], "text": "persist"},
     )
     assert add.status_code == 201
     note = add.json()["note"]
     render = client.post(
-        "/api/plugins/bambu-lab/render",
+        "/api/plugins/3d-studio/render",
         json={"design": "test-cube", "params": {"width": 32}},
     )
     assert render.status_code == 200
     save = client.post(
-        "/api/plugins/bambu-lab/save",
+        "/api/plugins/3d-studio/save",
         json={"design": "test-cube", "params": {"width": 28}},
     )
     assert save.status_code == 200
-    notes = client.get("/api/plugins/bambu-lab/notes/test-cube").json()
+    notes = client.get("/api/plugins/3d-studio/notes/test-cube").json()
     assert notes["readonly"] is False
     assert notes["notes"] == [note]
 
 
 def test_designs_endpoint_reports_default_printer(client, workspace_env, monkeypatch):
     monkeypatch.setenv("BAMBU_MODEL", "A1 mini")
-    resp = client.get("/api/plugins/bambu-lab/designs")
+    resp = client.get("/api/plugins/3d-studio/designs")
     assert resp.status_code == 200
     assert resp.json()["default_printer"] == "a1-mini"
 
@@ -704,7 +704,7 @@ def test_designs_endpoint_reports_default_printer(client, workspace_env, monkeyp
 def test_versions_routes_preview_restore_and_errors(
     client, workspace_env, tmp_path, monkeypatch
 ):
-    resp = client.get("/api/plugins/bambu-lab/versions/test-cube")
+    resp = client.get("/api/plugins/3d-studio/versions/test-cube")
     assert resp.status_code == 200
     assert resp.json() == {
         "ok": True,
@@ -732,7 +732,7 @@ def test_versions_routes_preview_restore_and_errors(
         encoding="utf-8",
     )
 
-    listed = client.get("/api/plugins/bambu-lab/versions/part")
+    listed = client.get("/api/plugins/3d-studio/versions/part")
     assert listed.status_code == 200
     data = listed.json()
     assert data["ok"] is True
@@ -746,7 +746,7 @@ def test_versions_routes_preview_restore_and_errors(
     script = write_fake_openscad(tmp_path, "ok")
     monkeypatch.setenv("OPENSCAD_PATH", str(script))
 
-    previewed = client.post("/api/plugins/bambu-lab/versions/part/0001/preview")
+    previewed = client.post("/api/plugins/3d-studio/versions/part/0001/preview")
     assert previewed.status_code == 200, previewed.text
     preview_data = previewed.json()
     assert preview_data["ok"] is True
@@ -756,7 +756,7 @@ def test_versions_routes_preview_restore_and_errors(
     assert {p["name"]: p["value"] for p in preview_data["params"]}["width"] == 20
     assert base64.b64decode(preview_data["stl_base64"])
 
-    restored = client.post("/api/plugins/bambu-lab/versions/part/0001/restore")
+    restored = client.post("/api/plugins/3d-studio/versions/part/0001/restore")
     assert restored.status_code == 200, restored.text
     restore_data = restored.json()
     assert restore_data["ok"] is True
@@ -766,31 +766,31 @@ def test_versions_routes_preview_restore_and_errors(
     assert (design_dir / "part.scad").read_text(encoding="utf-8") == "width = 20;\ncube(width);\n"
     assert (versions_dir / "0002.scad").is_file()
 
-    missing_preview = client.post("/api/plugins/bambu-lab/versions/part/9999/preview")
+    missing_preview = client.post("/api/plugins/3d-studio/versions/part/9999/preview")
     assert missing_preview.status_code == 404
     assert missing_preview.json()["error"] == "version_not_found"
-    bad_preview = client.post("/api/plugins/bambu-lab/versions/part/bad..id/preview")
+    bad_preview = client.post("/api/plugins/3d-studio/versions/part/bad..id/preview")
     assert bad_preview.status_code == 400
     assert bad_preview.json()["error"] == "invalid_version"
-    missing_restore = client.post("/api/plugins/bambu-lab/versions/part/9999/restore")
+    missing_restore = client.post("/api/plugins/3d-studio/versions/part/9999/restore")
     assert missing_restore.status_code == 404
     assert missing_restore.json()["error"] == "version_not_found"
-    bad_restore = client.post("/api/plugins/bambu-lab/versions/part/bad%20id/restore")
+    bad_restore = client.post("/api/plugins/3d-studio/versions/part/bad%20id/restore")
     assert bad_restore.status_code == 400
     assert bad_restore.json()["error"] == "invalid_version"
-    readonly_restore = client.post("/api/plugins/bambu-lab/versions/test-cube/0001/restore")
+    readonly_restore = client.post("/api/plugins/3d-studio/versions/test-cube/0001/restore")
     assert readonly_restore.status_code == 400
     assert readonly_restore.json()["error"] == "readonly_design"
 
-    bad_design = client.get("/api/plugins/bambu-lab/versions/bad..name")
+    bad_design = client.get("/api/plugins/3d-studio/versions/bad..name")
     assert bad_design.status_code == 400
     assert bad_design.json()["error"] == "invalid_name"
-    missing_design = client.get("/api/plugins/bambu-lab/versions/missing")
+    missing_design = client.get("/api/plugins/3d-studio/versions/missing")
     assert missing_design.status_code == 404
     assert missing_design.json()["error"] == "design_not_found"
     for method in ("get", "post"):
         catchall = getattr(client, method)(
-            "/api/plugins/bambu-lab/versions/nested/extra/path"
+            "/api/plugins/3d-studio/versions/nested/extra/path"
         )
         assert catchall.status_code == 400, method
         assert catchall.json()["ok"] is False
@@ -799,8 +799,8 @@ def test_versions_routes_preview_restore_and_errors(
 
 def test_post_traversal_catchalls_return_400_json(client):
     for path in (
-        "/api/plugins/bambu-lab/design/..%2Ffoo/source",
-        "/api/plugins/bambu-lab/examples/..%2Ffoo/copy",
+        "/api/plugins/3d-studio/design/..%2Ffoo/source",
+        "/api/plugins/3d-studio/examples/..%2Ffoo/copy",
     ):
         resp = client.post(path, json={"scad": "cube(1);"})
         assert resp.status_code == 400

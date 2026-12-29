@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<title>Bambu Lab 3D Viewer</title>
+<title>3D Studio Viewer</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -1066,7 +1066,7 @@ function hideBanner() {
 function emitStatus(status, extra = {}) {
   if (!EMBEDDED) return;
   window.parent.postMessage(
-    { source: 'bambu-viewer', type: 'status', status, ...extra },
+    { source: '3d-studio-viewer', type: 'status', status, ...extra },
     '*'
   );
 }
@@ -1077,7 +1077,7 @@ function emitDirty() {
   const sourceDirty = sourceEditor.value !== state.scadSaved;
   window.parent.postMessage(
     {
-      source: 'bambu-viewer',
+      source: '3d-studio-viewer',
       type: 'dirty',
       dirty: changed.length > 0 || sourceDirty,
       changed,
@@ -1239,7 +1239,7 @@ function api(action, payload = {}) {
     }, 80000);
     pending.set(id, { resolve, reject, timer });
     window.parent.postMessage(
-      { source: 'bambu-viewer', type: 'request', id, action, payload },
+      { source: '3d-studio-viewer', type: 'request', id, action, payload },
       '*'
     );
   });
@@ -2003,13 +2003,13 @@ function rebuildParamPanel() {
 function persistPrinterProfile(printer) {
   if (EMBEDDED) {
     window.parent.postMessage(
-      { source: 'bambu-viewer', type: 'printer-profile', printer },
+      { source: '3d-studio-viewer', type: 'printer-profile', printer },
       '*'
     );
     return;
   }
   try {
-    window.localStorage.setItem('bambu-lab.printer-profile', printer);
+    window.localStorage.setItem('3d-studio.printer-profile', printer);
   } catch (_err) {
     // Opaque origins and locked-down browsers can reject localStorage.
   }
@@ -2017,7 +2017,7 @@ function persistPrinterProfile(printer) {
 
 function readStandalonePrinterOverride() {
   try {
-    const value = window.localStorage.getItem('bambu-lab.printer-profile');
+    const value = window.localStorage.getItem('3d-studio.printer-profile');
     return typeof value === 'string' ? value : '';
   } catch (_err) {
     return '';
@@ -2377,7 +2377,7 @@ async function handleSlicePrint() {
   if (EMBEDDED) {
     window.parent.postMessage(
       {
-        source: 'bambu-viewer',
+        source: '3d-studio-viewer',
         type: 'slice-print',
         block,
         design: state.design,
@@ -2874,7 +2874,7 @@ function formatStandaloneAskBlock(payload) {
 async function handleAskHermes() {
   if (!state.design) return;
   const payload = {
-    source: 'bambu-viewer',
+    source: '3d-studio-viewer',
     type: 'ask',
     design: state.design,
     readonly: state.readonly,
@@ -3380,7 +3380,7 @@ window.addEventListener('message', (event) => {
   if (!EMBEDDED || event.source !== window.parent) return;
   const data = event.data;
   if (!data || typeof data !== 'object') return;
-  if (data.source !== 'bambu-host') return;
+  if (data.source !== '3d-studio-host') return;
   handleHostMessage(data);
 });
 
@@ -3640,7 +3640,7 @@ rebuildParamPanel();
 
 async function boot() {
   if (EMBEDDED) {
-    window.parent.postMessage({ source: 'bambu-viewer', type: 'ready' }, '*');
+    window.parent.postMessage({ source: '3d-studio-viewer', type: 'ready' }, '*');
     return;
   }
   const params = new URLSearchParams(window.location.search);

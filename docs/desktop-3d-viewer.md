@@ -1,5 +1,7 @@
 # Desktop 3D viewer — design brief (interactive inspect + tweak inside Hermes Desktop)
 
+> **Historical note:** Original design brief written when the plugin/repo was named `bambu-lab` / `hermes-bambu-lab` (renamed to `3d-studio` / `hermes-3d-studio` before `v0.1.0` launch).
+
 Status: **proposal / hand-off** — to be implemented on the WSL dev box (T3 session, Neon).
 Author: Hermes (VPS) for Fares · 29 Dec 2026
 

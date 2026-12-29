@@ -8,7 +8,7 @@ Hermes authenticates every `/api/plugins/<id>/*` route behind header, native-tic
 
 ## Considered Options
 
-- **Direct gateway URL in `<SandboxedFrame src={gatewayBase + '/api/plugins/bambu-lab/viewer'}>`**: Rejected because raw gateway URLs and tokens are not exposed by the Desktop SDK, opaque-origin iframes cannot attach gateway auth headers, and remote VPS requests fail with HTTP 401.
+- **Direct gateway URL in `<SandboxedFrame src={gatewayBase + '/api/plugins/3d-studio/viewer'}>`**: Rejected because raw gateway URLs and tokens are not exposed by the Desktop SDK, opaque-origin iframes cannot attach gateway auth headers, and remote VPS requests fail with HTTP 401.
 - **Unauthenticated static/viewer routes or raw `window.hermesDesktop` bridge reach-in**: Rejected because Hermes's middleware gates `/api/plugins/*` before plugin routers run, and reaching into `window.hermesDesktop` triggers Desktop surface lint review warnings and breaks Webapp compatibility.
 - **Dual-surface backend + `data:`-URL `<SandboxedFrame>` over `ctx.rest` + `postMessage` (chosen)**: Works identically on Windows Desktop ↔ remote Linux VPS, local Desktop, and browser Webapp with zero hardcoded URLs, zero runtime network calls, and zero SDK surface violations.
 

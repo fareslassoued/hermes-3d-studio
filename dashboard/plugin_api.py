@@ -1,7 +1,7 @@
-"""Hermes gateway backend for the Bambu Lab 3D Viewer plugin.
+"""Hermes gateway backend for the 3D Studio plugin.
 
 This module is loaded standalone by Hermes through
-``import_user_code(api_path, "hermes_dashboard_plugin_bambu-lab")`` (no
+``import_user_code(api_path, "hermes_dashboard_plugin_3d-studio")`` (no
 ``dashboard/`` entry on ``sys.path`` and no package context), so sibling
 modules are imported by file path when ``__package__`` is empty.
 """
@@ -56,7 +56,7 @@ def _load_sibling(name: str):
     """Load a sibling module safely in package and standalone modes."""
     if __package__:
         return importlib.import_module(f"{__package__}.{name}")
-    module_name = f"hermes_bambu_lab_{name}"
+    module_name = f"hermes_3d_studio_{name}"
     existing = sys.modules.get(module_name)
     if existing is not None:
         return existing
