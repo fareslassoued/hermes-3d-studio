@@ -43,3 +43,23 @@ _Avoid_: Frontend app, client plugin
 **Gateway Half**:
 The agent skills, MCP server wiring, and FastAPI backend (`dashboard/plugin_api.py`) running on the Hermes gateway host beside the Workspace and OpenSCAD CLI.
 _Avoid_: Server plugin, sidecar
+
+**Build Plate**:
+A named Bambu Lab printer print-bed profile (`A1 mini`, `A1 / P1S / X1C`, `H2D`, or `Off`) defining build-volume bounds used to draw the bed outline and verify whether a Design fits.
+_Avoid_: Bed preset, printer template
+
+**Caliper Measurement**:
+A two-point surface measurement on a Design showing Euclidean distance and `ΔX / ΔY / ΔZ` deltas in millimeters.
+_Avoid_: Ruler, distance line
+
+**Section Plane**:
+An interactive clipping plane along `Z`, `X`, or `Y` (with optional flip) used to inspect internal cavities and through-holes without altering the Design.
+_Avoid_: Cut tool, slice preview
+
+**Design Version**:
+A timestamped `.scad` snapshot under a Design's `versions/` directory (optionally paired with sibling metadata JSON) that can be previewed non-destructively or safely restored.
+_Avoid_: Revision, backup copy
+
+**Slice Request**:
+The structured `[Slice & print request]` block inserted into the Hermes chat composer summarizing the Design, active Build Plate, dimensions, watertight status, and any unsaved-parameter warning without auto-sending.
+_Avoid_: Print command, slicer job

@@ -535,15 +535,20 @@ function ViewerBridge({
   const pollInFlightRef = useRef(false)
   const ownMutationCountRef = useRef(0)
   const lastReloadSignalRef = useRef(reloadSignal)
+  const themeFrameRef = useRef(null)
   const theme = useTheme()
   const resolvedMode = theme?.renderedMode || theme?.resolvedMode || theme?.mode || 'dark'
   const themeName = theme?.themeName || ''
   const themeColors = theme?.theme?.colors || null
+  const resolvedModeRef = useRef(resolvedMode)
+  const themeColorsRef = useRef(themeColors)
   const [updateNotice, setUpdateNotice] = useState(false)
   const paneVisible = usePaneVisibility(paneId)
   const bundleQuery = useViewerBundle(ctx)
 
   designRef.current = design || null
+  resolvedModeRef.current = resolvedMode
+  themeColorsRef.current = themeColors
 
   const dataUrl = useMemo(() => {
     const html = bundleQuery.data?.html
@@ -558,13 +563,34 @@ function ViewerBridge({
   }, [])
 
   const postTheme = useCallback(() => {
+    let mode = resolvedModeRef.current
+    try {
+      const attr = document.documentElement.getAttribute('data-hermes-mode')
+      if (attr === 'light' || attr === 'dark') mode = attr
+    } catch (_err) {
+      // Keep the resolved mode when the root attribute is unavailable.
+    }
     postToFrame({
       source: 'bambu-host',
       type: 'theme',
-      mode: resolvedMode,
-      vars: readThemeVars(probeRef.current, themeColors)
+      mode,
+      vars: readThemeVars(probeRef.current, themeColorsRef.current)
     })
-  }, [postToFrame, resolvedMode, themeColors])
+  }, [postToFrame])
+
+  const scheduleThemePost = useCallback(() => {
+    if (typeof requestAnimationFrame !== 'function') {
+      postTheme()
+      return
+    }
+    if (themeFrameRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(themeFrameRef.current)
+    }
+    themeFrameRef.current = requestAnimationFrame(() => {
+      themeFrameRef.current = null
+      postTheme()
+    })
+  }, [postTheme])
 
   const postDesign = useCallback(
     name => {
@@ -785,8 +811,28 @@ function ViewerBridge({
   }, [dataUrl])
 
   useEffect(() => {
-    if (readyRef.current) postTheme()
-  }, [themeName, resolvedMode, themeColors, postTheme])
+    if (readyRef.current) scheduleThemePost()
+  }, [themeName, resolvedMode, themeColors, scheduleThemePost])
+
+  useEffect(() => {
+    if (typeof MutationObserver !== 'function' || typeof document === 'undefined') {
+      return undefined
+    }
+    const observer = new MutationObserver(() => {
+      scheduleThemePost()
+    })
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'style', 'data-hermes-mode', 'data-hermes-theme']
+    })
+    return () => {
+      observer.disconnect()
+      if (themeFrameRef.current !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(themeFrameRef.current)
+        themeFrameRef.current = null
+      }
+    }
+  }, [scheduleThemePost])
 
   useEffect(() => {
     designRef.current = design || null
