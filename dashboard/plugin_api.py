@@ -38,6 +38,9 @@ _STATIC_FILES = {
     "LICENSE": "text/plain; charset=utf-8",
     "VERSION.txt": "text/plain; charset=utf-8",
 }
+_STATIC_EXTRA_FILES = {
+    "viewer-tools.js": "application/javascript; charset=utf-8",
+}
 
 # Import-map values in viewer.html that get inlined for the data:-URL bundle.
 _BUNDLE_JS_FILES = (
@@ -45,6 +48,7 @@ _BUNDLE_JS_FILES = (
     "STLLoader.js",
     "OrbitControls.js",
 )
+_BUNDLE_EXTRA_JS_FILES = ("viewer-tools.js",)
 
 _bundle_lock = threading.Lock()
 _bundle_cache: Dict[str, Any] = {"key": None, "html": None, "version": None}
@@ -107,7 +111,11 @@ def _data_url_for(path: Path) -> str:
 
 def _build_viewer_bundle() -> Tuple[str, str]:
     """Return (html, version), cached by the mtimes of its inputs."""
-    files = [_VIEWER_HTML] + [_VENDOR_DIR / name for name in _BUNDLE_JS_FILES]
+    files = (
+        [_VIEWER_HTML]
+        + [_VENDOR_DIR / name for name in _BUNDLE_JS_FILES]
+        + [_STATIC_DIR / name for name in _BUNDLE_EXTRA_JS_FILES]
+    )
     key = tuple((str(p), p.stat().st_mtime_ns) for p in files)
     with _bundle_lock:
         if _bundle_cache["key"] == key and _bundle_cache["html"] is not None:
@@ -115,6 +123,9 @@ def _build_viewer_bundle() -> Tuple[str, str]:
         html = _VIEWER_HTML.read_text(encoding="utf-8")
         for name in _BUNDLE_JS_FILES:
             data_url = _data_url_for(_VENDOR_DIR / name)
+            html = html.replace(f'"./static/{name}"', json.dumps(data_url))
+        for name in _BUNDLE_EXTRA_JS_FILES:
+            data_url = _data_url_for(_STATIC_DIR / name)
             html = html.replace(f'"./static/{name}"', json.dumps(data_url))
         version = _plugin_version()
         _bundle_cache.update({"key": key, "html": html, "version": version})
@@ -144,11 +155,16 @@ def get_static_file(file: str) -> Response:
             or "\\" in file
             or ".." in file
             or "\x00" in file
-            or file not in _STATIC_FILES
+            or (file not in _STATIC_FILES and file not in _STATIC_EXTRA_FILES)
         ):
             return _json_error(404, "not_found", "Static asset not found.")
-        media_type = _STATIC_FILES[file]
-        data = (_VENDOR_DIR / file).read_bytes()
+        if file in _STATIC_EXTRA_FILES:
+            media_type = _STATIC_EXTRA_FILES[file]
+            path = _STATIC_DIR / file
+        else:
+            media_type = _STATIC_FILES[file]
+            path = _VENDOR_DIR / file
+        data = path.read_bytes()
         return Response(
             content=data,
             media_type=media_type,

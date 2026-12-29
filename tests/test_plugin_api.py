@@ -72,6 +72,8 @@ def test_viewer_route_headers_and_html(client):
     assert "./static/three.module.min.js" in body
     assert "./static/STLLoader.js" in body
     assert "./static/OrbitControls.js" in body
+    assert "./static/viewer-tools.js" in body
+    assert '"viewer-tools": "./static/viewer-tools.js"' in body
 
 
 def test_static_vendor_allowlist_and_content_types(client):
@@ -86,6 +88,13 @@ def test_static_vendor_allowlist_and_content_types(client):
         resp = client.get(f"/api/plugins/bambu-lab/static/{name}")
         assert resp.status_code == 200
         assert resp.text
+
+    resp = client.get("/api/plugins/bambu-lab/static/viewer-tools.js")
+    assert resp.status_code == 200
+    ct = resp.headers["content-type"]
+    assert ct.startswith("application/javascript")
+    assert "charset=utf-8" in ct.lower()
+    assert resp.content == (ROOT / "dashboard/static/viewer-tools.js").read_bytes()
 
 
 def test_static_unknown_and_traversal_are_json_404(client):
@@ -113,7 +122,8 @@ def test_viewer_bundle_inlines_vendored_modules_without_external_urls(client):
     assert "./static/three.module.min.js" not in html
     assert "./static/STLLoader.js" not in html
     assert "./static/OrbitControls.js" not in html
-    assert html.count("data:text/javascript;base64,") >= 3
+    assert "./static/viewer-tools.js" not in html
+    assert html.count("data:text/javascript;base64,") >= 4
     assert "http://" not in html
     assert "https://" not in html
 
@@ -123,6 +133,13 @@ def test_viewer_bundle_inlines_vendored_modules_without_external_urls(client):
     end = html.index('"', start)
     decoded = base64.b64decode(html[start:end])
     assert len(decoded) == (ROOT / "dashboard/static/vendor/three.module.min.js").stat().st_size
+
+    # The local viewer-tools helper is inlined too.
+    tools_marker = '"viewer-tools": "data:text/javascript;base64,'
+    tools_start = html.index(tools_marker) + len(tools_marker)
+    tools_end = html.index('"', tools_start)
+    decoded_tools = base64.b64decode(html[tools_start:tools_end])
+    assert decoded_tools == (ROOT / "dashboard/static/viewer-tools.js").read_bytes()
 
 
 def test_viewer_bundle_stable_and_cached(client):
