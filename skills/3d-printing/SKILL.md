@@ -50,6 +50,32 @@ workspace design live:
 - **Ask Hermes**: sends the design, changed parameters, and selected (or all) pin notes
   as a `[3D model tweak request]` block into the chat composer — it never sends the
   message automatically.
+- **Build Plate**: choose `A1 mini`, `A1/P1S/X1C`, `H2D`, or `Off` in **View ▾ → Build
+  plate**. The viewer draws the bed outline/grid and appends a fit check to the HUD
+  (`Fits …`, destructive overflow warning, and `Z < 0` notice when below the bed). The
+  default comes from `BAMBU_MODEL` / `/designs` (`default_printer`), and a manual choice
+  is remembered (host storage in Desktop, `localStorage` in standalone).
+- **Caliper Measurement**: toggle **Measure** (`M`) and click two surface points (no
+  Shift) to draw a 3D line and floating pill with Euclidean distance plus
+  `ΔX / ΔY / ΔZ` in millimeters. Next click starts a fresh pair; `Esc` exits.
+  `Shift+Click` remains strictly for Pin Notes.
+- **Section Plane**: toggle **Section** (`X`) to clip along `Z`, `X`, or `Y` with a
+  slider, live mm readout, **Flip**, and **Reset** — useful for internal cavities and
+  through-holes without changing the design.
+- **Camera presets**: **View ▾ → Fit / Iso / Top / Front / Side** (or `1` Iso, `2` Top,
+  `3` Front, `4` Side, `F` Fit).
+- **Export**: **Export ▾ → Download STL** downloads the current mesh; **Snapshot PNG**
+  downloads a themed snapshot of the current viewport.
+- **Version History**: when a design has snapshots under `<design>/versions/`, the
+  sidebar shows **History (N)**. Clicking a version previews its STL, source, and
+  parameters read-only (`Previewing v… (read-only)` banner); **Restore** backs up the
+  current `.scad` and promotes the selected version, while **Back to current** returns
+  to the live design.
+- **Slice & Print**: inserts a structured `[Slice & print request]` block into the
+  Hermes chat composer (design, active Build Plate, dimensions, volume, watertightness,
+  bed fit, and warnings for unsaved parameter tweaks, non-watertight mesh, overflow, or
+  `Z < 0`). It never auto-sends. When such a request arrives, report the estimated
+  print time and filament usage and wait for explicit user go before starting a print.
 
 After creating or updating a design (`create_design` / `update_design` /
 `export_design`), you can add a standalone paragraph to the reply:

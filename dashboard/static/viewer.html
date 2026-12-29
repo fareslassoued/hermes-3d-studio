@@ -2179,10 +2179,12 @@ function setMeasureMode(active) {
 
 function applyClippingMaterials(active) {
   const planes = active ? [clipPlane] : [];
-  for (const material of [standardMaterial, normalMaterial, edgeMaterial]) {
-    material.clippingPlanes = planes;
-    material.needsUpdate = true;
-  }
+  standardMaterial.clippingPlanes = planes;
+  normalMaterial.clippingPlanes = planes;
+  edgeMaterial.clippingPlanes = planes;
+  standardMaterial.needsUpdate = true;
+  normalMaterial.needsUpdate = true;
+  edgeMaterial.needsUpdate = true;
 }
 
 function syncSectionUi() {

@@ -615,6 +615,7 @@ function ViewerBridge({
   const themeColors = theme?.theme?.colors || null
   const resolvedModeRef = useRef(resolvedMode)
   const themeColorsRef = useRef(themeColors)
+  const defaultPrinterRef = useRef(typeof defaultPrinter === 'string' ? defaultPrinter : '')
   const [updateNotice, setUpdateNotice] = useState(false)
   const paneVisible = usePaneVisibility(paneId)
   const bundleQuery = useViewerBundle(ctx)
@@ -622,6 +623,7 @@ function ViewerBridge({
   designRef.current = design || null
   resolvedModeRef.current = resolvedMode
   themeColorsRef.current = themeColors
+  defaultPrinterRef.current = typeof defaultPrinter === 'string' ? defaultPrinter : ''
 
   const dataUrl = useMemo(() => {
     const html = bundleQuery.data?.html
@@ -673,19 +675,19 @@ function ViewerBridge({
         type: 'design',
         design: name,
         compact: compact === true,
-        defaultPrinter: typeof defaultPrinter === 'string' ? defaultPrinter : ''
+        defaultPrinter: defaultPrinterRef.current
       })
     },
-    [compact, defaultPrinter, postToFrame]
+    [compact, postToFrame]
   )
 
   const postConfig = useCallback(() => {
     postToFrame({
       source: 'bambu-host',
       type: 'config',
-      defaultPrinter: typeof defaultPrinter === 'string' ? defaultPrinter : ''
+      defaultPrinter: defaultPrinterRef.current
     })
-  }, [defaultPrinter, postToFrame])
+  }, [postToFrame])
 
   const readMetaSignature = useCallback(
     async name => {

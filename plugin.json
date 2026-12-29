@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "bambu-lab",
   "version": "0.1.0",
-  "description": "Drive a Bambu Lab printer from Hermes: parametric OpenSCAD models via MCP (openscad-mcp-v2), printer control via MCP (bambu-printer-mcp: status, camera, light, files, print), plus a workflow skill that covers idea -> model -> slice -> print, including the Bambu Studio CLI slicing recipe and the 3MF preset-reset gotcha.",
+  "description": "Drive a Bambu Lab printer from Hermes: parametric OpenSCAD models via MCP (openscad-mcp-v2), printer control via MCP (bambu-printer-mcp: status, camera, light, files, print), a Hermes Desktop 3D Viewer with CAD inspection tools (build-plate fit, caliper measurement, section plane, camera presets, version history, STL/PNG export), plus a workflow skill that covers idea -> model -> slice -> print, including the Bambu Studio CLI slicing recipe and the 3MF preset-reset gotcha.",
   "author": {
     "name": "Fares Lassoued"
   },
@@ -17,6 +17,10 @@
     "mcp",
     "a1",
     "p1s",
-    "x1c"
+    "x1c",
+    "3d-viewer",
+    "threejs",
+    "desktop-plugin",
+    "cad"
   ]
 }

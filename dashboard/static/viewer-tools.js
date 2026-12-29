@@ -352,7 +352,7 @@ export function formatSlicePrintBlock(payload) {
   }
 
   lines.push(
-    'Before starting a print, report the estimated print time and filament usage, then wait for explicit user go (never auto-start).'
+    'Before starting a print, report the estimated print time and filament usage, then wait for explicit user go (never auto-send or auto-start).'
   )
   return lines.join('\n')
 }

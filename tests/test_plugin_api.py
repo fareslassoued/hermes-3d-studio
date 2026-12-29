@@ -309,13 +309,17 @@ def test_model_meta_no_model_workspace_design(client, workspace_env):
 
 # ── M2: SCAD parameters, OpenSCAD render/save/source ───────────────────────
 
-LIVE_OPENSCAD = Path("/home/far3s/.local/bin/openscad")
-
-
 def require_live_openscad(monkeypatch):
-    if not LIVE_OPENSCAD.is_file():
+    ds = sys.modules.get("hermes_bambu_lab_design_store")
+    if ds is None:
+        module = load_plugin_api_standalone("hermes_dashboard_plugin_bambu_lab_openscad_lookup")
+        ds = getattr(module, "design_store", None) or sys.modules.get(
+            "hermes_bambu_lab_design_store"
+        )
+    binary = ds.resolve_openscad_binary() if ds is not None else None
+    if not binary:
         pytest.skip("local OpenSCAD CLI not available")
-    monkeypatch.setenv("OPENSCAD_PATH", str(LIVE_OPENSCAD))
+    monkeypatch.setenv("OPENSCAD_PATH", binary)
 
 
 def write_fake_openscad(tmp_path: Path, mode: str) -> Path:

@@ -512,10 +512,10 @@ def test_per_design_lock_released_after_error(ds, workspace_env, monkeypatch):
 
 
 def test_rewrite_preserves_crlf_and_save_live_local_openscad(ds, workspace_env, monkeypatch):
-    openscad = Path("/home/far3s/.local/bin/openscad")
-    if not openscad.is_file():
+    openscad = ds.resolve_openscad_binary()
+    if not openscad:
         pytest.skip("local OpenSCAD CLI not available")
-    monkeypatch.setenv("OPENSCAD_PATH", str(openscad))
+    monkeypatch.setenv("OPENSCAD_PATH", openscad)
     ds.copy_example("test-cube")
     design_dir = workspace_env / "test-cube"
     scad_path = design_dir / "test-cube.scad"

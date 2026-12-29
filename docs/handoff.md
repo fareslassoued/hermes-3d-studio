@@ -198,7 +198,7 @@ hermes plugins list
 Alternative install path if you prefer Hermes's installer instead of the manual copy:
 
 ```sh
-hermes plugins install /home/far3s/projects/hermes-bambu-lab
+hermes plugins install <repo>
 hermes plugins enable bambu-lab
 ```
 
@@ -281,16 +281,16 @@ Reload MCP + gateway so the `openscad`/`bambu` MCP servers and the dashboard rou
 Command:
 
 ```sh
-/home/far3s/.hermes/hermes-agent/venv/bin/python3 -m pytest -v
+python3 -m pytest -v
 ```
 
 Output:
 
 ```text
 ============================= test session starts ==============================
-platform linux -- Python 3.11.15, pytest-9.0.2, pluggy-1.6.0 -- /home/far3s/.hermes/hermes-agent/venv/bin/python3
+platform linux -- Python 3.11.15, pytest-9.0.2, pluggy-1.6.0 -- python3
 cachedir: .pytest_cache
-rootdir: /home/far3s/projects/hermes-bambu-lab
+rootdir: <repo>
 plugins: asyncio-1.3.0, anyio-4.12.1, timeout-2.4.0
 asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
 collecting ... collected 68 items
@@ -372,7 +372,7 @@ tests/test_scad_parser.py::test_parse_and_rewrite_after_include_and_use PASSED [
 Command:
 
 ```sh
-/home/far3s/.local/bin/hermes plugins validate .
+hermes plugins validate .
 ```
 
 Output:
@@ -393,13 +393,13 @@ Validation passed.
 Command:
 
 ```sh
-/home/far3s/.local/bin/hermes plugins doctor .
+hermes plugins doctor .
 ```
 
 Output:
 
 ```text
-Plugin Doctor: /home/far3s/projects/hermes-bambu-lab
+Plugin Doctor: <repo>
   manifest: bambu-lab 0.1.0 (standalone)
   OK: runtime discovery, manifest parsing, import, and registration passed
   registrations: 0 tool(s), 0 hook(s)
@@ -409,15 +409,15 @@ Plugin Doctor: /home/far3s/projects/hermes-bambu-lab
 
 Environment used:
 - Workspace: `/tmp/opencode/m4-smoke` (empty at start; populated via `/examples/test-cube/copy`).
-- OpenSCAD: `/home/far3s/.local/bin/openscad` (`OpenSCAD version 2026.12.29`, Manifold backend).
+- OpenSCAD: `~/.local/bin/openscad` (`OpenSCAD version 2026.12.29`, Manifold backend).
 - Server: temporary `/tmp/opencode/run_m4_server.py` mounts `dashboard/plugin_api.py`'s router standalone under `/api/plugins/bambu-lab` on `127.0.0.1:18765`.
 
 Server start command:
 
 ```sh
 OPENSCAD_MCP_WORKSPACE=/tmp/opencode/m4-smoke \
-OPENSCAD_PATH=/home/far3s/.local/bin/openscad \
-/home/far3s/.hermes/hermes-agent/venv/bin/python3 /tmp/opencode/run_m4_server.py
+OPENSCAD_PATH=~/.local/bin/openscad \
+python3 /tmp/opencode/run_m4_server.py
 ```
 
 **`GET /viewer`**
@@ -685,9 +685,9 @@ Clean teardown: `kill <uvicorn-pid>` (SIGTERM, exit 143) and `rm -rf /tmp/openco
 
 - [ ] Branch `feat/desktop-3d-viewer` contains M0–M4 commits cleanly; worktree clean; `plugin.json` / `mcp.json` unchanged; **no `plugin.yaml`** added; repo size < 64 MB.
 - [ ] `git diff --stat 071d25c..HEAD` reviewed against §2 (no stray files, `.pytest_cache`/`__pycache__` ignored).
-- [ ] Full unit/integration suite: `/home/far3s/.hermes/hermes-agent/venv/bin/python3 -m pytest -v` → **68 passed**.
-- [ ] `/home/far3s/.local/bin/hermes plugins validate .` → Validation passed.
-- [ ] `/home/far3s/.local/bin/hermes plugins doctor .` → OK.
+- [ ] Full unit/integration suite: `python3 -m pytest -v` → **all passed**.
+- [ ] `hermes plugins validate .` → Validation passed.
+- [ ] `hermes plugins doctor .` → OK.
 - [ ] On VPS installed copy (`~/.hermes/plugins/bambu-lab/`): `hermes plugins doctor ~/.hermes/plugins/bambu-lab`, `hermes plugins validate ~/.hermes/plugins/bambu-lab`, `hermes plugins enable bambu-lab`, `/reload mcp`, `hermes gateway restart`; confirm `OPENSCAD_PATH` + `OPENSCAD_MCP_WORKSPACE` in `~/.hermes/.env` and OpenSCAD Manifold available.
 - [ ] Copy `desktop/plugin.js` to Windows `%LOCALAPPDATA%\hermes\desktop-plugins\bambu-lab\plugin.js` (or `$HERMES_HOME\desktop-plugins\bambu-lab\plugin.js` if overridden); reload/enable in Desktop; run full §5.3 M0–M4 checklist including dark/light theme, narrow `< 640px`, backend-disabled fallback, `::model3d{design="test-cube"}`, Ask Hermes no-auto-send, pin notes persistence, auto-reload clean + dirty banner.
 - [ ] Confirm no secrets/tokens in repo or docs; vendored Three.js LICENSE/VERSION kept; README + SKILL + handoff accurate after any final fixes.
