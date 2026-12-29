@@ -364,6 +364,16 @@ def get_design_catchall(rest: str) -> Response:
     return _json_error(400, "invalid_name", "Invalid design name.")
 
 
+@router.post("/design/{rest:path}")
+def post_design_catchall(rest: str) -> Response:
+    return _json_error(400, "invalid_name", "Invalid design name.")
+
+
+@router.post("/examples/{rest:path}")
+def post_examples_catchall(rest: str) -> Response:
+    return _json_error(400, "invalid_name", "Invalid design name.")
+
+
 @router.get("/notes/{rest:path}")
 def get_notes_catchall(rest: str) -> Response:
     return _json_error(400, "invalid_name", "Invalid design name.")

@@ -247,3 +247,19 @@ def test_public_parameters_strip_offsets(parser):
             "options": None,
         }
     ]
+
+
+def test_parse_and_rewrite_after_include_and_use(parser):
+    source = (
+        "include <defs.scad>\n"
+        "width = 12; // @param min=5 max=50\n"
+        "use <helpers/bevel.scad>\n"
+        "height = 8;\n"
+    )
+    params = parser.parse_parameters(source)
+    assert [p["name"] for p in params] == ["width", "height"]
+    assert [p["value"] for p in params] == [12, 8]
+    rewritten, changed = parser.rewrite_parameters(source, {"width": 20, "height": 14})
+    assert changed == ["width", "height"]
+    assert "include <defs.scad>\nwidth = 20;" in rewritten
+    assert "use <helpers/bevel.scad>\nheight = 14;" in rewritten

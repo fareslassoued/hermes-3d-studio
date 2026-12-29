@@ -149,12 +149,6 @@ function buildRestCall(action, payload) {
       }
     }
   }
-  if (action === 'copy-example') {
-    return {
-      path: `/examples/${encodeName(name)}/copy`,
-      opts: { method: 'POST', timeoutMs: 30000 }
-    }
-  }
   if (action === 'notes-list') {
     return {
       path: `/notes/${encodeName(name)}`,
@@ -338,6 +332,7 @@ function ViewerBridge({
   ctx,
   design,
   compact = false,
+  respectPaneVisibility = false,
   sessionId = null,
   reloadSignal = 0,
   onStatus,
@@ -352,6 +347,7 @@ function ViewerBridge({
   const baselineRef = useRef(null)
   const pendingSignatureRef = useRef(null)
   const pollInFlightRef = useRef(false)
+  const ownMutationCountRef = useRef(0)
   const lastReloadSignalRef = useRef(reloadSignal)
   const theme = useTheme()
   const resolvedMode = theme?.resolvedMode || theme?.mode || 'dark'
@@ -427,8 +423,8 @@ function ViewerBridge({
 
   const pollMeta = useCallback(async () => {
     const name = designRef.current
-    if (!name || pollInFlightRef.current) return
-    if (typeof sdk.useValue === 'function' && paneVisible === false) return
+    if (!name || pollInFlightRef.current || ownMutationCountRef.current > 0) return
+    if (respectPaneVisibility && typeof sdk.useValue === 'function' && paneVisible === false) return
     pollInFlightRef.current = true
     try {
       const signature = await readMetaSignature(name)
@@ -459,7 +455,7 @@ function ViewerBridge({
     } finally {
       pollInFlightRef.current = false
     }
-  }, [onRefreshDesigns, paneVisible, postToFrame, readMetaSignature])
+  }, [onRefreshDesigns, paneVisible, postToFrame, readMetaSignature, respectPaneVisibility])
 
   onMessageRef.current = event => {
     const frameWindow = frameRef.current?.contentWindow
@@ -528,7 +524,15 @@ function ViewerBridge({
       const id = data.id
       const action = data.action
       const payload = data.payload && typeof data.payload === 'object' ? data.payload : {}
+      const isMutation = action === 'save' || action === 'save-source' || action === 'copy-example'
+      const targetName =
+        typeof payload.design === 'string' && payload.design
+          ? payload.design
+          : typeof payload.name === 'string' && payload.name
+            ? payload.name
+            : designRef.current
       ;(async () => {
+        if (isMutation) ownMutationCountRef.current += 1
         try {
           let result
           if (action === 'copy-example') {
@@ -558,24 +562,26 @@ function ViewerBridge({
             const call = buildRestCall(action, payload)
             result = await ctx.rest(call.path, call.opts)
           }
-          if (action === 'save' || action === 'save-source' || action === 'copy-example') {
-            const targetName =
-              typeof payload.design === 'string' && payload.design
-                ? payload.design
-                : typeof payload.name === 'string' && payload.name
-                  ? payload.name
-                  : designRef.current
-            seedBaseline(targetName)
+          if (isMutation) {
+            await seedBaseline(targetName)
           }
           postToFrame({ source: 'bambu-host', type: 'response', id, ok: true, data: result })
         } catch (err) {
+          const normalized = normalizeRestError(err)
+          if (isMutation && normalized.body && normalized.body.scad_saved) {
+            await seedBaseline(targetName)
+          }
           postToFrame({
             source: 'bambu-host',
             type: 'response',
             id,
             ok: false,
-            error: normalizeRestError(err)
+            error: normalized
           })
+        } finally {
+          if (isMutation) {
+            ownMutationCountRef.current = Math.max(0, ownMutationCountRef.current - 1)
+          }
         }
       })()
     }
@@ -939,6 +945,7 @@ function ViewerPane({ ctx }) {
           ctx,
           design: selectedDesign,
           compact: false,
+          respectPaneVisibility: true,
           sessionId: null,
           reloadSignal,
           onStatus: handleViewerStatus,

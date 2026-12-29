@@ -671,3 +671,15 @@ def test_notes_survive_render_and_save(client, workspace_env, tmp_path, monkeypa
     notes = client.get("/api/plugins/bambu-lab/notes/test-cube").json()
     assert notes["readonly"] is False
     assert notes["notes"] == [note]
+
+
+def test_post_traversal_catchalls_return_400_json(client):
+    for path in (
+        "/api/plugins/bambu-lab/design/..%2Ffoo/source",
+        "/api/plugins/bambu-lab/examples/..%2Ffoo/copy",
+    ):
+        resp = client.post(path, json={"scad": "cube(1);"})
+        assert resp.status_code == 400
+        body = resp.json()
+        assert body["ok"] is False
+        assert body["error"] == "invalid_name"

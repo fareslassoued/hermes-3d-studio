@@ -697,3 +697,73 @@ def test_notes_path_escape_rejected(ds, workspace_env, tmp_path):
         ds.get_notes("part")
     assert excinfo.value.status == 400
     assert excinfo.value.code == "invalid_name"
+
+
+def test_list_designs_skips_inner_symlink_escape(ds, workspace_env, tmp_path):
+    write_design(workspace_env, "good", scad="w = 10;\ncube(w);\n")
+    bad_dir = workspace_env / "escaped"
+    bad_dir.mkdir()
+    outside = tmp_path / "secret.scad"
+    outside.write_text("cube(1);\n", encoding="utf-8")
+    (bad_dir / "escaped.scad").symlink_to(outside)
+    result = ds.list_designs()
+    assert [item["name"] for item in result["designs"]] == ["good"]
+
+
+def test_json_model_size_cap_enforced_across_render_auto_render_and_save(
+    ds, workspace_env, tmp_path, monkeypatch
+):
+    write_design(
+        workspace_env,
+        "bigpart",
+        scad="width = 10;\ncube(width);\n",
+    )
+    script = write_fake_openscad(tmp_path, "ok")
+    monkeypatch.setenv("OPENSCAD_PATH", str(script))
+    monkeypatch.setattr(ds, "MAX_JSON_MODEL_BYTES", 64)
+
+    with pytest.raises(ds.DesignStoreError) as preview_exc:
+        ds.render_preview("bigpart", {"width": 12})
+    assert preview_exc.value.status == 413
+    assert preview_exc.value.code == "model_too_large"
+
+    with pytest.raises(ds.DesignStoreError) as auto_exc:
+        ds.model_json("bigpart", auto_render=True)
+    assert auto_exc.value.status == 413
+    assert auto_exc.value.code == "model_too_large"
+
+    with pytest.raises(ds.DesignStoreError) as save_exc:
+        ds.save_design("bigpart", {"width": 14})
+    assert save_exc.value.status == 413
+    assert save_exc.value.code == "model_too_large"
+    assert save_exc.value.extra.get("scad_saved") is True
+
+    with pytest.raises(ds.DesignStoreError) as source_exc:
+        ds.save_source("bigpart", "width = 16;\ncube(width);\n")
+    assert source_exc.value.status == 413
+    assert source_exc.value.code == "model_too_large"
+    assert source_exc.value.extra.get("scad_saved") is True
+
+
+def test_param_override_caps_and_private_render_dir(ds, workspace_env, tmp_path, monkeypatch):
+    import stat
+
+    write_design(workspace_env, "part", scad="width = 10;\ncube(width);\n")
+    script = write_fake_openscad(tmp_path, "ok")
+    monkeypatch.setenv("OPENSCAD_PATH", str(script))
+
+    too_many = {f"p{i}": i for i in range(ds.MAX_PARAM_OVERRIDES + 1)}
+    with pytest.raises(ds.DesignStoreError) as many_exc:
+        ds.render_preview("part", too_many)
+    assert many_exc.value.status == 413
+    assert many_exc.value.code == "params_too_large"
+
+    with pytest.raises(ds.DesignStoreError) as long_exc:
+        ds.render_preview("part", {"label": "x" * (ds.MAX_PARAM_STRING_CHARS + 1)})
+    assert long_exc.value.status == 413
+    assert long_exc.value.code == "params_too_large"
+
+    render_dir = ds._render_dir()
+    assert render_dir.is_dir()
+    assert not render_dir.is_symlink()
+    assert stat.S_IMODE(render_dir.stat().st_mode) == 0o700

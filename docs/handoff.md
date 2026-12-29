@@ -293,73 +293,78 @@ cachedir: .pytest_cache
 rootdir: /home/far3s/projects/hermes-bambu-lab
 plugins: asyncio-1.3.0, anyio-4.12.1, timeout-2.4.0
 asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
-collecting ... collected 63 items
+collecting ... collected 68 items
 
 tests/test_design_store.py::test_validate_design_name_accepts_and_rejects PASSED [  1%]
-tests/test_design_store.py::test_workspace_root_env_or_default PASSED    [  3%]
+tests/test_design_store.py::test_workspace_root_env_or_default PASSED    [  2%]
 tests/test_design_store.py::test_analyze_stl_binary_cube_metrics PASSED  [  4%]
-tests/test_design_store.py::test_analyze_stl_ascii_matches_binary PASSED [  6%]
+tests/test_design_store.py::test_analyze_stl_ascii_matches_binary PASSED [  5%]
 tests/test_design_store.py::test_analyze_stl_open_mesh_not_watertight PASSED [  7%]
-tests/test_design_store.py::test_analyze_stl_invalid_and_empty PASSED    [  9%]
-tests/test_design_store.py::test_list_designs_missing_workspace_falls_back_to_bundled PASSED [ 11%]
-tests/test_design_store.py::test_list_designs_empty_workspace_dir_falls_back PASSED [ 12%]
-tests/test_design_store.py::test_list_designs_workspace_and_include_examples PASSED [ 14%]
-tests/test_design_store.py::test_list_designs_does_not_duplicate_workspace_test_cube PASSED [ 15%]
-tests/test_design_store.py::test_copy_example_creates_workspace_design PASSED [ 17%]
-tests/test_design_store.py::test_resolve_model_prefers_newest_export_and_falls_back PASSED [ 19%]
-tests/test_design_store.py::test_resolve_model_bundled_readonly_and_missing PASSED [ 20%]
-tests/test_design_store.py::test_model_meta_and_model_json PASSED        [ 22%]
-tests/test_design_store.py::test_model_json_too_large PASSED             [ 23%]
-tests/test_design_store.py::test_symlink_escape_rejected PASSED          [ 25%]
-tests/test_design_store.py::test_missing_openscad_returns_503 PASSED     [ 26%]
-tests/test_design_store.py::test_render_preview_with_fake_cli_and_preview_route_token PASSED [ 28%]
-tests/test_design_store.py::test_render_timeout_returns_504_and_releases_lock PASSED [ 30%]
-tests/test_design_store.py::test_save_source_fake_syntax_error_preserves_previous_stl PASSED [ 31%]
-tests/test_design_store.py::test_save_and_source_validation_and_readonly PASSED [ 33%]
-tests/test_design_store.py::test_per_design_lock_serializes_concurrent_renders PASSED [ 34%]
-tests/test_design_store.py::test_per_design_lock_released_after_error PASSED [ 36%]
-tests/test_design_store.py::test_rewrite_preserves_crlf_and_save_live_local_openscad PASSED [ 38%]
-tests/test_design_store.py::test_notes_bundled_readonly_and_workspace_crud PASSED [ 39%]
-tests/test_design_store.py::test_notes_validation_and_corrupt_file PASSED [ 41%]
-tests/test_design_store.py::test_notes_survive_render_preview_and_save PASSED [ 42%]
-tests/test_design_store.py::test_notes_path_escape_rejected PASSED       [ 44%]
-tests/test_plugin_api.py::test_manifest_contract PASSED                  [ 46%]
-tests/test_plugin_api.py::test_standalone_load_exports_router_without_dashboard_on_sys_path PASSED [ 47%]
-tests/test_plugin_api.py::test_viewer_route_headers_and_html PASSED      [ 49%]
-tests/test_plugin_api.py::test_static_vendor_allowlist_and_content_types PASSED [ 50%]
+tests/test_design_store.py::test_analyze_stl_invalid_and_empty PASSED    [  8%]
+tests/test_design_store.py::test_list_designs_missing_workspace_falls_back_to_bundled PASSED [ 10%]
+tests/test_design_store.py::test_list_designs_empty_workspace_dir_falls_back PASSED [ 11%]
+tests/test_design_store.py::test_list_designs_workspace_and_include_examples PASSED [ 13%]
+tests/test_design_store.py::test_list_designs_does_not_duplicate_workspace_test_cube PASSED [ 14%]
+tests/test_design_store.py::test_copy_example_creates_workspace_design PASSED [ 16%]
+tests/test_design_store.py::test_resolve_model_prefers_newest_export_and_falls_back PASSED [ 17%]
+tests/test_design_store.py::test_resolve_model_bundled_readonly_and_missing PASSED [ 19%]
+tests/test_design_store.py::test_model_meta_and_model_json PASSED        [ 20%]
+tests/test_design_store.py::test_model_json_too_large PASSED             [ 22%]
+tests/test_design_store.py::test_symlink_escape_rejected PASSED          [ 23%]
+tests/test_design_store.py::test_missing_openscad_returns_503 PASSED     [ 25%]
+tests/test_design_store.py::test_render_preview_with_fake_cli_and_preview_route_token PASSED [ 26%]
+tests/test_design_store.py::test_render_timeout_returns_504_and_releases_lock PASSED [ 27%]
+tests/test_design_store.py::test_save_source_fake_syntax_error_preserves_previous_stl PASSED [ 29%]
+tests/test_design_store.py::test_save_and_source_validation_and_readonly PASSED [ 30%]
+tests/test_design_store.py::test_per_design_lock_serializes_concurrent_renders PASSED [ 32%]
+tests/test_design_store.py::test_per_design_lock_released_after_error PASSED [ 33%]
+tests/test_design_store.py::test_rewrite_preserves_crlf_and_save_live_local_openscad PASSED [ 35%]
+tests/test_design_store.py::test_notes_bundled_readonly_and_workspace_crud PASSED [ 36%]
+tests/test_design_store.py::test_notes_validation_and_corrupt_file PASSED [ 38%]
+tests/test_design_store.py::test_notes_survive_render_preview_and_save PASSED [ 39%]
+tests/test_design_store.py::test_notes_path_escape_rejected PASSED       [ 41%]
+tests/test_design_store.py::test_list_designs_skips_inner_symlink_escape PASSED [ 42%]
+tests/test_design_store.py::test_json_model_size_cap_enforced_across_render_auto_render_and_save PASSED [ 44%]
+tests/test_design_store.py::test_param_override_caps_and_private_render_dir PASSED [ 45%]
+tests/test_plugin_api.py::test_manifest_contract PASSED                  [ 47%]
+tests/test_plugin_api.py::test_standalone_load_exports_router_without_dashboard_on_sys_path PASSED [ 48%]
+tests/test_plugin_api.py::test_viewer_route_headers_and_html PASSED      [ 50%]
+tests/test_plugin_api.py::test_static_vendor_allowlist_and_content_types PASSED [ 51%]
 tests/test_plugin_api.py::test_static_unknown_and_traversal_are_json_404 PASSED [ 52%]
-tests/test_plugin_api.py::test_viewer_bundle_inlines_vendored_modules_without_external_urls PASSED [ 53%]
+tests/test_plugin_api.py::test_viewer_bundle_inlines_vendored_modules_without_external_urls PASSED [ 54%]
 tests/test_plugin_api.py::test_viewer_bundle_stable_and_cached PASSED    [ 55%]
 tests/test_plugin_api.py::test_designs_empty_workspace_falls_back_to_bundled PASSED [ 57%]
 tests/test_plugin_api.py::test_designs_lists_workspace_and_include_examples PASSED [ 58%]
 tests/test_plugin_api.py::test_copy_example_endpoint PASSED              [ 60%]
 tests/test_plugin_api.py::test_model_raw_json_and_meta PASSED            [ 61%]
 tests/test_plugin_api.py::test_model_traversal_names_are_clean_400_json PASSED [ 63%]
-tests/test_plugin_api.py::test_model_json_size_cap PASSED                [ 65%]
+tests/test_plugin_api.py::test_model_json_size_cap PASSED                [ 64%]
 tests/test_plugin_api.py::test_design_info_route_read_only_source PASSED [ 66%]
-tests/test_plugin_api.py::test_model_meta_no_model_workspace_design PASSED [ 68%]
+tests/test_plugin_api.py::test_model_meta_no_model_workspace_design PASSED [ 67%]
 tests/test_plugin_api.py::test_design_endpoint_includes_parsed_params PASSED [ 69%]
-tests/test_plugin_api.py::test_render_missing_openscad_and_timeout_are_clean_json PASSED [ 71%]
-tests/test_plugin_api.py::test_live_render_save_and_edit_source PASSED   [ 73%]
-tests/test_plugin_api.py::test_source_syntax_error_is_422_and_preserves_last_valid_export PASSED [ 74%]
-tests/test_plugin_api.py::test_readonly_save_source_and_validation_errors PASSED [ 76%]
-tests/test_plugin_api.py::test_live_bundled_readonly_preview_works_without_touching_example PASSED [ 77%]
-tests/test_plugin_api.py::test_auto_render_creates_preview_for_scad_only_design PASSED [ 79%]
-tests/test_plugin_api.py::test_notes_routes_crud_validation_and_traversal PASSED [ 80%]
-tests/test_plugin_api.py::test_notes_survive_render_and_save PASSED      [ 82%]
-tests/test_scad_parser.py::test_parse_literal_types_negatives_and_special PASSED [ 84%]
+tests/test_plugin_api.py::test_render_missing_openscad_and_timeout_are_clean_json PASSED [ 70%]
+tests/test_plugin_api.py::test_live_render_save_and_edit_source PASSED   [ 72%]
+tests/test_plugin_api.py::test_source_syntax_error_is_422_and_preserves_last_valid_export PASSED [ 73%]
+tests/test_plugin_api.py::test_readonly_save_source_and_validation_errors PASSED [ 75%]
+tests/test_plugin_api.py::test_live_bundled_readonly_preview_works_without_touching_example PASSED [ 76%]
+tests/test_plugin_api.py::test_auto_render_creates_preview_for_scad_only_design PASSED [ 77%]
+tests/test_plugin_api.py::test_notes_routes_crud_validation_and_traversal PASSED [ 79%]
+tests/test_plugin_api.py::test_notes_survive_render_and_save PASSED      [ 80%]
+tests/test_plugin_api.py::test_post_traversal_catchalls_return_400_json PASSED [ 82%]
+tests/test_scad_parser.py::test_parse_literal_types_negatives_and_special PASSED [ 83%]
 tests/test_scad_parser.py::test_skips_computed_expressions_arrays_calls_and_bodies PASSED [ 85%]
-tests/test_scad_parser.py::test_sections_and_hidden PASSED               [ 87%]
+tests/test_scad_parser.py::test_sections_and_hidden PASSED               [ 86%]
 tests/test_scad_parser.py::test_param_directive_and_customizer_ranges PASSED [ 88%]
-tests/test_scad_parser.py::test_real_bundled_example_parameters PASSED   [ 90%]
-tests/test_scad_parser.py::test_comment_markers_inside_strings_do_not_confuse_parser PASSED [ 92%]
-tests/test_scad_parser.py::test_value_offsets_point_at_literal_spans PASSED [ 93%]
-tests/test_scad_parser.py::test_rewrite_is_lossless_and_only_changes_matched_spans PASSED [ 95%]
-tests/test_scad_parser.py::test_rewrite_multiple_and_noop PASSED         [ 96%]
-tests/test_scad_parser.py::test_rewrite_rejects_bad_value_types PASSED   [ 98%]
-tests/test_scad_parser.py::test_public_parameters_strip_offsets PASSED   [100%]
+tests/test_scad_parser.py::test_real_bundled_example_parameters PASSED   [ 89%]
+tests/test_scad_parser.py::test_comment_markers_inside_strings_do_not_confuse_parser PASSED [ 91%]
+tests/test_scad_parser.py::test_value_offsets_point_at_literal_spans PASSED [ 92%]
+tests/test_scad_parser.py::test_rewrite_is_lossless_and_only_changes_matched_spans PASSED [ 94%]
+tests/test_scad_parser.py::test_rewrite_multiple_and_noop PASSED         [ 95%]
+tests/test_scad_parser.py::test_rewrite_rejects_bad_value_types PASSED   [ 97%]
+tests/test_scad_parser.py::test_public_parameters_strip_offsets PASSED   [ 98%]
+tests/test_scad_parser.py::test_parse_and_rewrite_after_include_and_use PASSED [100%]
 
-============================== 63 passed in 2.05s ==============================
+============================== 68 passed in 2.57s ==============================
 ```
 
 ### 6.2 `hermes plugins validate .`
@@ -664,7 +669,7 @@ Clean teardown: `kill <uvicorn-pid>` (SIGTERM, exit 143) and `rm -rf /tmp/openco
 - **2 s metadata polling instead of push**: up to ~2 s latency for external updates, and one `GET /model/{name}/meta` per 2 s while the pane is visible with a design selected (skipped when hidden/minimized on Desktop builds exposing `paneVisibility`; skipped in-flight). No SSE/WebSocket to keep sync FastAPI and guardrail compliance.
 - **Pin notes are not live-synced from other clients**: loaded on design load/reload and after local add/delete; another window adding notes won't appear until reload. Bundled read-only notes are session-local; viewer migrates them to `notes.json` after copying the design to workspace, but that browser-side migration is covered by code inspection + unit-level notes tests rather than an automated Electron test.
 - **Corrupted `notes.json`**: returns clean 422 `invalid_notes`; requires manual repair/removal (no auto-recovery/backup).
-- **UI interaction verification is manual**: this environment has no Hermes Desktop/Electron GUI harness; verified via pytest (63 tests), live uvicorn+curl against real OpenSCAD, `hermes plugins validate` / `doctor`, `node --check`, and static color/surface greps. Orbit/pan/pin raycast/badge projection/theme toggle/narrow layout/dark-light/`::model3d` card need the Windows Desktop checklist in §5.3. Screenshots still need to be captured in the real Desktop for PR/docs.
+- **UI interaction verification is manual**: this environment has no Hermes Desktop/Electron GUI harness; verified via pytest (68 tests), live uvicorn+curl against real OpenSCAD, `hermes plugins validate` / `doctor`, `node --check`, and static color/surface greps. Orbit/pan/pin raycast/badge projection/theme toggle/narrow layout/dark-light/`::model3d` card need the Windows Desktop checklist in §5.3. Screenshots still need to be captured in the real Desktop for PR/docs.
 - **Directive on older Desktop builds**: `::model3d` requires a build exporting `TRANSCRIPT_DIRECTIVE_AREA`; older builds load the 3D pane normally and render the directive line as plain text (no card). Similarly `sdk.atom`/`sdk.useValue`/`host.revealPane`/`host.paneVisibility` are feature-detected with graceful fallbacks.
 - **Composer addressing**: the 3D pane addresses `null` (active composer); inline cards address `sessionId ?? null` so Ask Hermes targets that chat. If no mounted composer answers, `insertText` returns `false` and the warning toast appears — no auto-send ever.
 - **Open questions for reviewer/owner**:
@@ -680,7 +685,7 @@ Clean teardown: `kill <uvicorn-pid>` (SIGTERM, exit 143) and `rm -rf /tmp/openco
 
 - [ ] Branch `feat/desktop-3d-viewer` contains M0–M4 commits cleanly; worktree clean; `plugin.json` / `mcp.json` unchanged; **no `plugin.yaml`** added; repo size < 64 MB.
 - [ ] `git diff --stat 071d25c..HEAD` reviewed against §2 (no stray files, `.pytest_cache`/`__pycache__` ignored).
-- [ ] Full unit/integration suite: `/home/far3s/.hermes/hermes-agent/venv/bin/python3 -m pytest -v` → **63 passed**.
+- [ ] Full unit/integration suite: `/home/far3s/.hermes/hermes-agent/venv/bin/python3 -m pytest -v` → **68 passed**.
 - [ ] `/home/far3s/.local/bin/hermes plugins validate .` → Validation passed.
 - [ ] `/home/far3s/.local/bin/hermes plugins doctor .` → OK.
 - [ ] On VPS installed copy (`~/.hermes/plugins/bambu-lab/`): `hermes plugins doctor ~/.hermes/plugins/bambu-lab`, `hermes plugins validate ~/.hermes/plugins/bambu-lab`, `hermes plugins enable bambu-lab`, `/reload mcp`, `hermes gateway restart`; confirm `OPENSCAD_PATH` + `OPENSCAD_MCP_WORKSPACE` in `~/.hermes/.env` and OpenSCAD Manifold available.

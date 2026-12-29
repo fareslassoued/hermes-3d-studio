@@ -7,6 +7,7 @@ plugin directory to ``sys.path``.
 
 from __future__ import annotations
 
+import atexit
 import base64
 import hashlib
 import importlib
@@ -31,6 +32,9 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 MAX_JSON_MODEL_BYTES = 25 * 1024 * 1024
 MAX_SOURCE_BYTES = 512 * 1024
+MAX_PARAM_OVERRIDES = 128
+MAX_PARAM_STRING_CHARS = 4096
+MAX_PARAM_TOTAL_BYTES = 64 * 1024
 DEFAULT_RENDER_TIMEOUT = 60.0
 
 DESIGN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -182,25 +186,33 @@ def has_openscad() -> bool:
 # ── STL analysis ────────────────────────────────────────────────────────────
 
 
-def _parse_binary_stl(data: bytes) -> Optional[List[Tuple[Tuple[float, float, float], ...]]]:
+def _parse_binary_stl(
+    data: bytes,
+    strict_size: bool = True,
+) -> Optional[List[Tuple[Tuple[float, float, float], ...]]]:
     if len(data) < 84:
         return None
     count = struct.unpack_from("<I", data, 80)[0]
     if count == 0:
         return None
     expected = 84 + count * 50
-    if expected != len(data):
+    if strict_size and expected != len(data):
+        return None
+    if not strict_size and expected > len(data):
         return None
     triangles: List[Tuple[Tuple[float, float, float], ...]] = []
     unpack = struct.Struct("<12fH").unpack_from
     offset = 84
-    for _ in range(count):
-        values = unpack(data, offset)
-        v1 = (float(values[3]), float(values[4]), float(values[5]))
-        v2 = (float(values[6]), float(values[7]), float(values[8]))
-        v3 = (float(values[9]), float(values[10]), float(values[11]))
-        triangles.append((v1, v2, v3))
-        offset += 50
+    try:
+        for _ in range(count):
+            values = unpack(data, offset)
+            v1 = (float(values[3]), float(values[4]), float(values[5]))
+            v2 = (float(values[6]), float(values[7]), float(values[8]))
+            v3 = (float(values[9]), float(values[10]), float(values[11]))
+            triangles.append((v1, v2, v3))
+            offset += 50
+    except struct.error:
+        return None
     return triangles
 
 
@@ -243,27 +255,7 @@ def analyze_stl(data: bytes) -> Dict[str, Any]:
     if triangles is None:
         triangles = _parse_ascii_stl(raw)
     if triangles is None:
-        if len(raw) >= 84:
-            count = struct.unpack_from("<I", raw, 80)[0]
-            if count > 0 and 84 + count * 50 <= len(raw):
-                tris = []
-                offset = 84
-                unpack = struct.Struct("<12fH").unpack_from
-                try:
-                    for _ in range(count):
-                        values = unpack(raw, offset)
-                        tris.append(
-                            (
-                                (float(values[3]), float(values[4]), float(values[5])),
-                                (float(values[6]), float(values[7]), float(values[8])),
-                                (float(values[9]), float(values[10]), float(values[11])),
-                            )
-                        )
-                        offset += 50
-                except struct.error:
-                    tris = []
-                if tris:
-                    triangles = tris
+        triangles = _parse_binary_stl(raw, strict_size=False)
         if triangles is None:
             raise ValueError("invalid_stl")
     if not triangles:
@@ -449,9 +441,9 @@ def list_designs(include_examples: bool = False) -> Dict[str, Any]:
             try:
                 validate_design_name(entry.name)
                 _ensure_within(entry, root)
+                item = _design_entry(entry.name, entry, root)
             except DesignStoreError:
                 continue
-            item = _design_entry(entry.name, entry, root)
             if item is not None:
                 designs.append(item)
                 seen.add(entry.name)
@@ -634,6 +626,17 @@ def _metrics_payload(metrics: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _encode_stl_base64(data: bytes, **extra: Any) -> str:
+    if len(data) > MAX_JSON_MODEL_BYTES:
+        raise DesignStoreError(
+            413,
+            "model_too_large",
+            "The STL is too large to transfer as JSON; use the raw /model endpoint instead.",
+            **extra,
+        )
+    return base64.b64encode(data).decode("ascii")
+
+
 def model_json(name: str, auto_render: bool = False) -> Dict[str, Any]:
     try:
         info = resolve_model(name, with_metrics=False)
@@ -677,12 +680,7 @@ def model_json(name: str, auto_render: bool = False) -> Dict[str, Any]:
             "The STL is too large to transfer as JSON; use the raw /model endpoint instead.",
         )
     data = info["path"].read_bytes()
-    if len(data) > MAX_JSON_MODEL_BYTES:
-        raise DesignStoreError(
-            413,
-            "model_too_large",
-            "The STL is too large to transfer as JSON; use the raw /model endpoint instead.",
-        )
+    stl_b64 = _encode_stl_base64(data)
     try:
         metrics = analyze_stl(data)
     except ValueError:
@@ -696,7 +694,7 @@ def model_json(name: str, auto_render: bool = False) -> Dict[str, Any]:
         "etag": info["etag"],
         "mtime_ms": info["mtime_ms"],
         "size": info["size"],
-        "stl_base64": base64.b64encode(data).decode("ascii"),
+        "stl_base64": stl_b64,
     }
     payload.update(_metrics_payload(metrics))
     return payload
@@ -742,7 +740,14 @@ def _validate_param_overrides(params: Any) -> Dict[str, Any]:
         return {}
     if not isinstance(params, Mapping):
         raise InvalidParamsError("params must be a JSON object.")
+    if len(params) > MAX_PARAM_OVERRIDES:
+        raise DesignStoreError(
+            413,
+            "params_too_large",
+            f"Too many parameter overrides (max {MAX_PARAM_OVERRIDES}).",
+        )
     cleaned: Dict[str, Any] = {}
+    total_bytes = 0
     for key, value in params.items():
         if not isinstance(key, str) or not PARAM_KEY_RE.fullmatch(key):
             raise InvalidParamsError(f"Invalid parameter name: {key!r}")
@@ -755,26 +760,27 @@ def _validate_param_overrides(params: Any) -> Dict[str, Any]:
                 raise InvalidParamsError(f"Parameter '{key}' must be finite.")
             cleaned[key] = value
         elif isinstance(value, str):
+            if len(value) > MAX_PARAM_STRING_CHARS:
+                raise DesignStoreError(
+                    413,
+                    "params_too_large",
+                    f"Parameter '{key}' exceeds the {MAX_PARAM_STRING_CHARS}-character limit.",
+                )
             cleaned[key] = value
         else:
             raise InvalidParamsError(f"Unsupported value for parameter '{key}'.")
+        try:
+            serialized = scad_parser.serialize_value(cleaned[key])
+        except ValueError as exc:
+            raise InvalidParamsError(str(exc))
+        total_bytes += len(f"{key}={serialized}".encode("utf-8"))
+        if total_bytes > MAX_PARAM_TOTAL_BYTES:
+            raise DesignStoreError(
+                413,
+                "params_too_large",
+                "Parameter overrides exceed the 64 KB limit.",
+            )
     return cleaned
-
-
-def _serialize_openscad_value(value: Any) -> str:
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise InvalidParamsError("Numeric parameter values must be finite.")
-        return str(value)
-    if isinstance(value, str):
-        import json as _json
-
-        return _json.dumps(value, ensure_ascii=False)
-    raise InvalidParamsError("Unsupported parameter value.")
 
 
 _MANIFOLD_LOCK = threading.Lock()
@@ -844,7 +850,11 @@ class OpenScadRunner:
             command.append("--backend=Manifold")
         command.extend(["-o", str(out_stl)])
         for key, value in validated.items():
-            command.extend(["-D", f"{key}={_serialize_openscad_value(value)}"])
+            try:
+                serialized = scad_parser.serialize_value(value)
+            except ValueError as exc:
+                raise InvalidParamsError(str(exc))
+            command.extend(["-D", f"{key}={serialized}"])
         command.append(str(scad_path))
 
         started = time.perf_counter()
@@ -861,13 +871,21 @@ class OpenScadRunner:
             popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         try:
             proc = subprocess.Popen(command, **popen_kwargs)
-        except OSError as exc:
+        except (FileNotFoundError, PermissionError) as exc:
             try:
                 out_stl.unlink(missing_ok=True)
             except OSError:
                 pass
             raise OpenScadNotFoundError(
                 f"Unable to start OpenSCAD: {exc.strerror or exc}"
+            )
+        except OSError as exc:
+            try:
+                out_stl.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise RenderFailedError(
+                f"Unable to run OpenSCAD: {exc.strerror or exc}"
             )
         try:
             stdout_raw, stderr_raw = proc.communicate(timeout=self.timeout)
@@ -921,6 +939,7 @@ _DESIGN_LOCKS: Dict[Tuple[str, str], threading.Lock] = {}
 _MAX_PREVIEW_FILES = 32
 _MAX_PREVIEW_BYTES = 128 * 1024 * 1024
 _PREVIEW_LOCK = threading.Lock()
+_RENDER_DIR: Optional[Path] = None
 
 
 def _design_lock(name: str, root: Path) -> threading.Lock:
@@ -933,10 +952,26 @@ def _design_lock(name: str, root: Path) -> threading.Lock:
         return lock
 
 
+def _cleanup_render_dir() -> None:
+    global _RENDER_DIR
+    with _PREVIEW_LOCK:
+        target = _RENDER_DIR
+        _RENDER_DIR = None
+    if target is not None:
+        shutil.rmtree(target, ignore_errors=True)
+
+
+atexit.register(_cleanup_render_dir)
+
+
 def _render_dir() -> Path:
-    directory = Path(tempfile.gettempdir()) / "hermes-bambu-lab-renders"
-    directory.mkdir(parents=True, exist_ok=True)
-    return directory
+    global _RENDER_DIR
+    with _PREVIEW_LOCK:
+        if _RENDER_DIR is None or not _RENDER_DIR.is_dir() or _RENDER_DIR.is_symlink():
+            directory = Path(tempfile.mkdtemp(prefix="hermes-bambu-lab-renders-"))
+            os.chmod(directory, 0o700)
+            _RENDER_DIR = directory
+        return _RENDER_DIR
 
 
 def _allocate_preview_path() -> Tuple[str, Path]:
@@ -1002,10 +1037,11 @@ def _preview_payload(
     metrics: Dict[str, Any],
     render_info: Dict[str, Any],
 ) -> Dict[str, Any]:
+    stl_b64 = _encode_stl_base64(data)
     payload = {
         "ok": True,
         "stl_url": f"/api/plugins/bambu-lab/renders/{token}",
-        "stl_base64": base64.b64encode(data).decode("ascii"),
+        "stl_base64": stl_b64,
         "elapsed_ms": render_info["elapsed_ms"],
         "backend": render_info["backend"],
         "token": token,
@@ -1054,13 +1090,14 @@ def _save_response(
     meta: Dict[str, Any],
 ) -> Dict[str, Any]:
     params_public = scad_parser.public_parameters(scad_parser.parse_parameters(source))
+    stl_b64 = _encode_stl_base64(data, scad_saved=True, params=params_public)
     payload = {
         "ok": True,
         "design": name,
         "scad": source,
         "params": params_public,
         "stl_url": f"/api/plugins/bambu-lab/model/{name}",
-        "stl_base64": base64.b64encode(data).decode("ascii"),
+        "stl_base64": stl_b64,
         "elapsed_ms": render_info["elapsed_ms"],
         "backend": render_info["backend"],
         "model_meta": meta,

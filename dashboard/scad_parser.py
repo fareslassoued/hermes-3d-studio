@@ -9,6 +9,7 @@ import re
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 _NAME_RE = re.compile(r"\$?[A-Za-z_][A-Za-z0-9_]*")
+_INCLUDE_USE_RE = re.compile(r"\b(?:include|use)\s*<[^>\n]*>")
 _NUMBER_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
 _INT_RE = re.compile(r"^[+-]?\d+$")
 _SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
@@ -332,6 +333,11 @@ def parse_parameters(source: str) -> List[Dict[str, Any]]:
             continue
 
         if stmt_start:
+            inc = _INCLUDE_USE_RE.match(code, i)
+            if inc:
+                i = inc.end()
+                stmt_start = True
+                continue
             stmt_start = False
             match = _NAME_RE.match(code, i)
             if match:
@@ -393,7 +399,7 @@ def parse_parameters(source: str) -> List[Dict[str, Any]]:
     return params
 
 
-def _serialize_value(value: Any) -> str:
+def serialize_value(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, int):
@@ -405,6 +411,9 @@ def _serialize_value(value: Any) -> str:
     if isinstance(value, str):
         return json.dumps(value, ensure_ascii=False)
     raise ValueError("Unsupported parameter value type")
+
+
+_serialize_value = serialize_value
 
 
 def rewrite_parameters(source: str, updates: Mapping[str, Any]) -> Tuple[str, List[str]]:

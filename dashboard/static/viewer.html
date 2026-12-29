@@ -979,6 +979,7 @@ scene.add(pinGroup);
 const pinMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color('gray') });
 const pinSelectedMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color('gray') });
 let pinBadges = [];
+let pinSharedGeometry = null;
 const pinTempVec = new THREE.Vector3();
 const pinCamDir = new THREE.Vector3();
 const raycaster = new THREE.Raycaster();
@@ -1153,6 +1154,7 @@ const state = {
   metrics: null,
   paramPanelOpen: true,
   autoApply: false,
+  hasPreviewOverride: false,
   busy: false,
   pinMode: false,
   notes: [],
@@ -1334,7 +1336,7 @@ function scheduleAutoApply() {
   autoApplyTimer = window.setTimeout(() => {
     autoApplyTimer = 0;
     if (!state.autoApply || !state.design) return;
-    if (getChangedNames().length === 0) return;
+    if (getChangedNames().length === 0 && !state.hasPreviewOverride) return;
     requestPreview(cloneValues(state.values));
   }, 400);
 }
@@ -1529,9 +1531,11 @@ function rebuildParamPanel() {
 
 function clearPinMarkers() {
   while (pinGroup.children.length > 0) {
-    const child = pinGroup.children.pop();
-    pinGroup.remove(child);
-    if (child.geometry) child.geometry.dispose();
+    pinGroup.remove(pinGroup.children[pinGroup.children.length - 1]);
+  }
+  if (pinSharedGeometry) {
+    pinSharedGeometry.dispose();
+    pinSharedGeometry = null;
   }
   pinMarkersContainer.textContent = '';
   pinBadges = [];
@@ -1548,14 +1552,19 @@ function rebuildPinMarkers() {
   clearPinMarkers();
   if (!Array.isArray(state.notes) || state.notes.length === 0) return;
   if (!modelMesh || !modelGroup.visible) return;
-  const geometry = new THREE.SphereGeometry(pinRadius(), 16, 12);
+  const validNotes = [];
   state.notes.forEach((note, index) => {
     if (!note || !Array.isArray(note.point) || note.point.length !== 3) return;
     const values = note.point.map(value => Number(value));
     if (!values.every(value => Number.isFinite(value))) return;
+    validNotes.push({ note, index, values });
+  });
+  if (validNotes.length === 0) return;
+  pinSharedGeometry = new THREE.SphereGeometry(pinRadius(), 16, 12);
+  validNotes.forEach(({ note, index, values }) => {
     const world = modelPointToWorld(values);
     const selected = Boolean(note.id && note.id === state.selectedNoteId);
-    const mesh = new THREE.Mesh(geometry, selected ? pinSelectedMaterial : pinMaterial);
+    const mesh = new THREE.Mesh(pinSharedGeometry, selected ? pinSelectedMaterial : pinMaterial);
     mesh.position.copy(world);
     mesh.userData.noteId = note.id || '';
     mesh.scale.setScalar(selected ? 1.3 : 1);
@@ -1856,6 +1865,9 @@ async function runPreview(params, designName, generation) {
     if (generation !== renderGeneration || state.design !== designName) return;
     loadModelGeometryFromBase64(result.stl_base64, { autoFrame: false });
     updateMetrics(result.metrics || result);
+    state.hasPreviewOverride = state.params.some(
+      param => param.name in params && !valuesEqual(params[param.name], state.savedValues[param.name])
+    );
     hideBanner();
     ok = true;
     emitStatus('ready', {
@@ -1917,6 +1929,7 @@ function applySaveSuccess(result) {
   if (result.stl_base64) {
     loadModelGeometryFromBase64(result.stl_base64, { autoFrame: false });
   }
+  state.hasPreviewOverride = false;
   updateMetrics(result.metrics || result);
   setDesignLabel();
   rebuildParamPanel();
@@ -2073,6 +2086,7 @@ async function loadDesign(name, { autoFrame = true } = {}) {
   }
   renderGeneration += 1;
   queuedPreviewParams = null;
+  state.hasPreviewOverride = false;
   if (autoApplyTimer) {
     window.clearTimeout(autoApplyTimer);
     autoApplyTimer = 0;
@@ -2255,6 +2269,7 @@ function handleHostMessage(data) {
 }
 
 window.addEventListener('message', (event) => {
+  if (!EMBEDDED || event.source !== window.parent) return;
   const data = event.data;
   if (!data || typeof data !== 'object') return;
   if (data.source !== 'bambu-host') return;
