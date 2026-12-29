@@ -20,13 +20,23 @@ const THEME_TOKEN_MAP = {
   '--ui-text-secondary': 'var(--ui-text-secondary, var(--dt-muted-foreground, var(--muted-foreground, GrayText)))',
   '--muted-foreground': 'var(--ui-text-secondary, var(--dt-muted-foreground, var(--muted-foreground, GrayText)))',
   '--ui-text-tertiary': 'var(--ui-text-tertiary, var(--dt-muted-foreground, var(--muted-foreground, GrayText)))',
+  '--ui-text-quaternary': 'var(--ui-text-quaternary, var(--ui-text-tertiary, var(--dt-muted-foreground, GrayText)))',
   '--ui-accent': 'var(--ui-accent, var(--dt-primary, var(--accent, Highlight)))',
   '--accent': 'var(--ui-accent, var(--dt-primary, var(--accent, Highlight)))',
+  '--ui-stroke-primary': 'var(--ui-stroke-primary, var(--dt-border, var(--border, GrayText)))',
   '--ui-stroke-secondary': 'var(--ui-stroke-secondary, var(--dt-border, var(--border, GrayText)))',
   '--border': 'var(--ui-stroke-secondary, var(--dt-border, var(--border, GrayText)))',
-  '--background': 'var(--ui-editor-surface-background, var(--ui-bg-chrome, var(--dt-background, var(--background, Canvas))))',
-  '--card': 'var(--ui-bg-editor, var(--dt-card, var(--card, Canvas)))',
-  '--destructive': 'var(--dt-destructive, var(--ui-red, var(--destructive, Mark)))'
+  '--ui-stroke-tertiary': 'var(--ui-stroke-tertiary, var(--ui-stroke-secondary, var(--dt-border, GrayText)))',
+  '--ui-editor-surface-background': 'var(--ui-editor-surface-background, var(--ui-bg-editor, var(--ui-surface-background, var(--ui-bg-chrome, var(--dt-background, var(--background, Canvas))))))',
+  '--ui-surface-background': 'var(--ui-editor-surface-background, var(--ui-bg-editor, var(--ui-surface-background, var(--ui-bg-chrome, var(--dt-background, var(--background, Canvas))))))',
+  '--ui-bg-editor': 'var(--ui-editor-surface-background, var(--ui-bg-editor, var(--ui-surface-background, var(--ui-bg-chrome, var(--dt-background, var(--background, Canvas))))))',
+  '--background': 'var(--ui-editor-surface-background, var(--ui-bg-editor, var(--ui-surface-background, var(--ui-bg-chrome, var(--dt-background, var(--background, Canvas))))))',
+  '--ui-chat-surface-background': 'var(--ui-chat-surface-background, var(--ui-bg-chrome, var(--dt-background, var(--background, Canvas))))',
+  '--ui-bg-card': 'var(--ui-bg-card, var(--ui-bg-elevated, var(--ui-bg-editor, var(--dt-card, var(--card, Canvas)))))',
+  '--ui-bg-elevated': 'var(--ui-bg-card, var(--ui-bg-elevated, var(--ui-bg-editor, var(--dt-card, var(--card, Canvas)))))',
+  '--card': 'var(--ui-bg-card, var(--ui-bg-elevated, var(--ui-bg-editor, var(--dt-card, var(--card, Canvas)))))',
+  '--ui-red': 'var(--ui-red, var(--dt-destructive, var(--destructive, Mark)))',
+  '--destructive': 'var(--ui-red, var(--dt-destructive, var(--destructive, Mark)))'
 }
 
 function setPaneSelectedDesign(name) {
@@ -89,9 +99,21 @@ function readThemeVars(probeEl, themeColors) {
       vars['--ui-stroke-secondary'] = c.border
       vars['--border'] = c.border
     }
-    if (c.background) vars['--background'] = c.background
-    if (c.card) vars['--card'] = c.card
-    if (c.destructive) vars['--destructive'] = c.destructive
+    if (c.background) {
+      vars['--ui-editor-surface-background'] = c.background
+      vars['--ui-surface-background'] = c.background
+      vars['--ui-bg-editor'] = c.background
+      vars['--background'] = c.background
+    }
+    if (c.card) {
+      vars['--ui-bg-card'] = c.card
+      vars['--ui-bg-elevated'] = c.card
+      vars['--card'] = c.card
+    }
+    if (c.destructive) {
+      vars['--ui-red'] = c.destructive
+      vars['--destructive'] = c.destructive
+    }
   }
   return vars
 }
@@ -301,7 +323,7 @@ function BackendUnavailable({ onRetry }) {
     className: 'flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm',
     style: {
       color: 'var(--ui-text-secondary, var(--muted-foreground, GrayText))',
-      background: 'var(--ui-bg-chrome, var(--dt-background, var(--background, Canvas)))'
+      background: 'var(--ui-editor-surface-background, var(--ui-bg-chrome, var(--dt-background, var(--background, Canvas))))'
     },
     children: [
       jsx('div', {
@@ -889,7 +911,7 @@ function ViewerPane({ ctx }) {
 
   return jsxs('div', {
     className: 'flex h-full min-h-0 flex-col',
-    style: { background: 'var(--ui-bg-chrome, var(--dt-background, var(--background, Canvas)))', minHeight: 0 },
+    style: { background: 'var(--ui-editor-surface-background, var(--ui-bg-chrome, var(--dt-background, var(--background, Canvas))))', minHeight: 0 },
     children: [
       jsxs('div', {
         className: 'flex flex-wrap items-center gap-1.5 px-2 py-1.5',
@@ -911,7 +933,7 @@ function ViewerPane({ ctx }) {
               borderRadius: '6px',
               border: '1px solid var(--ui-stroke-secondary, var(--border, GrayText))',
               color: 'var(--ui-text-primary, var(--foreground, CanvasText))',
-              background: 'var(--ui-bg-editor, var(--dt-card, var(--card, Canvas)))'
+              background: 'var(--ui-bg-card, var(--ui-bg-editor, var(--dt-card, var(--card, Canvas))))'
             },
             children: designs.length
               ? designs.map(item =>
@@ -1021,7 +1043,7 @@ function Model3dDirectiveCard({ ctx, attrs, sessionId }) {
     style: {
       height: '340px',
       borderColor: 'var(--ui-stroke-secondary, var(--border, GrayText))',
-      background: 'var(--ui-bg-chrome, var(--dt-background, var(--background, Canvas)))',
+      background: 'var(--ui-editor-surface-background, var(--ui-bg-chrome, var(--dt-background, var(--background, Canvas))))',
       color: 'var(--ui-text-primary, var(--foreground, CanvasText))'
     },
     children: [

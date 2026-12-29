@@ -12,9 +12,9 @@
     --viewer-text-secondary: var(--ui-text-secondary, var(--muted-foreground, GrayText));
     --viewer-accent: var(--ui-accent, var(--accent, Highlight));
     --viewer-stroke: var(--ui-stroke-secondary, var(--border, GrayText));
-    --viewer-card: var(--card, Canvas);
-    --viewer-background: var(--background, Canvas);
-    --viewer-destructive: var(--destructive, Mark);
+    --viewer-card: var(--ui-bg-card, var(--ui-bg-elevated, var(--card, Canvas)));
+    --viewer-background: var(--ui-editor-surface-background, var(--ui-bg-editor, var(--ui-surface-background, var(--background, Canvas))));
+    --viewer-destructive: var(--ui-red, var(--destructive, Mark));
   }
   * { box-sizing: border-box; }
   html, body {
@@ -686,9 +686,9 @@ const VAR_COLOR_MAP = {
   textSecondary: ['--ui-text-secondary', '--muted-foreground'],
   accent: ['--ui-accent', '--accent'],
   stroke: ['--ui-stroke-secondary', '--border'],
-  card: ['--card'],
-  background: ['--background'],
-  destructive: ['--destructive']
+  card: ['--ui-bg-card', '--ui-bg-elevated', '--card'],
+  background: ['--ui-editor-surface-background', '--ui-bg-editor', '--ui-surface-background', '--background'],
+  destructive: ['--ui-red', '--destructive']
 };
 
 const colorProbe = document.createElement('canvas').getContext('2d');
@@ -1036,8 +1036,6 @@ function rebuildGrid() {
 }
 
 function refreshThemeColors() {
-  const textPrimary = themeColor('textPrimary', 'gray');
-  const textSecondary = themeColor('textSecondary', 'gray');
   const accent = themeColor('accent', 'gray');
   const stroke = themeColor('stroke', 'gray');
   const destructive = themeColor('destructive', 'gray');
