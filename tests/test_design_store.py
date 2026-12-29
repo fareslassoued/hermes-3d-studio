@@ -1148,3 +1148,78 @@ def test_restore_version_render_failure_preserves_last_valid_stl(
     assert (versions_dir / "0002.scad").read_text(encoding="utf-8") == (
         "width = 10;\ncube(width);\n"
     )
+
+
+def test_list_versions_blocks_escaping_symlinks(ds, workspace_env, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret_json = outside / "secret.json"
+    secret_json.write_text(
+        json.dumps({"version": 99, "note": "secret-leak", "source": "external"}),
+        encoding="utf-8",
+    )
+    outside_versions = outside / "versions"
+    outside_versions.mkdir()
+    (outside_versions / "0001.scad").write_text("cube(1);\n", encoding="utf-8")
+
+    # Escaping versions/ symlink is ignored safely.
+    escaped_design = write_design(workspace_env, "escaped-dir", scad="cube(1);\n")
+    (escaped_design / "versions").symlink_to(outside_versions)
+    data = ds.list_versions("escaped-dir")
+    assert data["versions"] == []
+    assert data["current_version"] is None
+
+    # Escaping sibling metadata JSON and design.json symlinks are never followed.
+    meta_design = write_design(workspace_env, "escaped-meta", scad="cube(1);\n")
+    versions_dir = meta_design / "versions"
+    versions_dir.mkdir()
+    (versions_dir / "0001.scad").write_text("cube(1);\n", encoding="utf-8")
+    (versions_dir / "0001.json").symlink_to(secret_json)
+    (meta_design / "design.json").symlink_to(secret_json)
+    meta_data = ds.list_versions("escaped-meta")
+    assert meta_data["current_version"] is None
+    assert len(meta_data["versions"]) == 1
+    assert meta_data["versions"][0]["note"] is None
+    assert meta_data["versions"][0]["source"] is None
+
+
+def test_save_design_invalid_param_skips_snapshot_and_returns_refreshed_versions(
+    ds, workspace_env, tmp_path, monkeypatch
+):
+    design_dir = write_design(workspace_env, "part", scad="width = 10;\ncube(width);\n")
+    versions_dir = design_dir / "versions"
+    versions_dir.mkdir()
+    (versions_dir / "0001.scad").write_text("width = 5;\ncube(width);\n", encoding="utf-8")
+    (design_dir / "design.json").write_text(
+        json.dumps({"current_version": 5, "keep": True}), encoding="utf-8"
+    )
+    script = write_fake_openscad(tmp_path, "ok")
+    monkeypatch.setenv("OPENSCAD_PATH", str(script))
+
+    # Rewrite failure raises InvalidParamsError before snapshotting.
+    def fail_rewrite(_source, _updates):
+        raise ValueError("invalid rewrite value")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(ds.scad_parser, "rewrite_parameters", fail_rewrite)
+        with pytest.raises(ds.InvalidParamsError):
+            ds.save_design("part", {"width": 18})
+    assert sorted(p.name for p in versions_dir.iterdir()) == ["0001.scad"]
+    assert json.loads((design_dir / "design.json").read_text(encoding="utf-8")) == {
+        "current_version": 5,
+        "keep": True,
+    }
+
+    saved = ds.save_design("part", {"width": 18})
+    assert saved["ok"] is True
+    assert [v["id"] for v in saved["versions"]] == ["0002", "0001"]
+    assert saved["current_version"] == 6
+    assert json.loads((design_dir / "design.json").read_text(encoding="utf-8")) == {
+        "current_version": 6,
+        "keep": True,
+    }
+
+    saved_src = ds.save_source("part", "width = 24;\ncube(width);\n")
+    assert saved_src["ok"] is True
+    assert [v["id"] for v in saved_src["versions"]] == ["0003", "0002", "0001"]
+    assert saved_src["current_version"] == 7

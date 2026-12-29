@@ -1095,9 +1095,9 @@ function ViewerPane({ ctx, paneId = FALLBACK_PANE_ID }) {
 
   const designs = Array.isArray(designsQuery.data?.designs) ? designsQuery.data.designs : []
   const selectedInfo = designs.find(item => item.name === selectedDesign) || null
-  const resolveDefaultPrinter =
+  const serverDefaultPrinter =
     typeof designsQuery.data?.default_printer === 'string' ? designsQuery.data.default_printer : ''
-  const defaultPrinter = printerOverride || resolveDefaultPrinter
+  const defaultPrinter = printerOverride || serverDefaultPrinter
 
   const refreshDesigns = useCallback(() => designsQuery.refetch(), [designsQuery.refetch])
 
@@ -1336,8 +1336,17 @@ function ViewerPane({ ctx, paneId = FALLBACK_PANE_ID }) {
 
 function Model3dDirectiveCard({ ctx, attrs, sessionId }) {
   const design = attrs && typeof attrs.design === 'string' ? attrs.design : ''
+  const designsQuery = useQuery({
+    queryKey: [PLUGIN_ID, 'designs'],
+    queryFn: () => ctx.rest('/designs', { timeoutMs: 30000 }),
+    staleTime: 5000,
+    retry: false
+  })
   if (!design || design.includes('..') || !DESIGN_ATTR_RE.test(design)) return null
   const targetSessionId = sessionId !== undefined ? sessionId : null
+  const serverDefaultPrinter =
+    typeof designsQuery.data?.default_printer === 'string' ? designsQuery.data.default_printer : ''
+  const defaultPrinter = readStoredPrinterProfile(ctx) || serverDefaultPrinter
 
   const openInPane = () => {
     setPaneSelectedDesign(design)
@@ -1376,7 +1385,7 @@ function Model3dDirectiveCard({ ctx, attrs, sessionId }) {
           design,
           compact: true,
           sessionId: targetSessionId,
-          defaultPrinter: readStoredPrinterProfile(ctx),
+          defaultPrinter,
           onPrinterProfile: printer => storePrinterProfile(ctx, printer)
         })
       })

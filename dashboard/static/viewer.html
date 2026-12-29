@@ -1665,15 +1665,28 @@ function updateDirtyUi() {
   emitDirty();
 }
 
+function isVersionPreviewing() {
+  return Boolean(state.previewingVersion);
+}
+
+function isEditingLocked() {
+  return Boolean(state.designReadonly || state.previewingVersion);
+}
+
 function updateActionButtons() {
-  const previewing = Boolean(state.previewingVersion);
-  state.readonly = Boolean(state.designReadonly || previewing);
-  btnApply.disabled = !state.design;
-  btnSave.disabled = !state.design || state.readonly || state.busy;
-  btnReset.disabled = !state.design;
-  btnSourceSave.disabled = !state.design || state.readonly || state.busy;
-  btnSourceRevert.disabled = sourceEditor.value === state.scadSaved;
+  const previewing = isVersionPreviewing();
+  const locked = isEditingLocked();
+  state.readonly = Boolean(state.designReadonly);
+  btnApply.disabled = !state.design || previewing;
+  btnSave.disabled = !state.design || locked || state.busy;
+  btnReset.disabled = !state.design || previewing;
+  btnSourceSave.disabled = !state.design || locked || state.busy;
+  btnSourceRevert.disabled = previewing || sourceEditor.value === state.scadSaved;
   btnSourceCopy.disabled = !state.design || !state.designReadonly || state.busy;
+  autoApplyToggle.disabled = previewing;
+  for (const el of paramForm.querySelectorAll('input, select')) {
+    el.disabled = previewing;
+  }
   btnPin.disabled = !state.design;
   btnMeasure.disabled = !state.design;
   btnSection.disabled = !state.design;
@@ -1686,9 +1699,9 @@ function updateActionButtons() {
   paramHint.textContent = previewing
     ? 'Previewing a saved version (read-only) — restore to edit or go back.'
     : 'Bundled example is read-only — copy it to your workspace to save changes.';
-  paramHint.classList.toggle('visible', Boolean(state.designReadonly || previewing));
+  paramHint.classList.toggle('visible', locked);
   sourceReadonlyHint.classList.toggle('visible', Boolean(state.designReadonly && !previewing));
-  sourceEditor.readOnly = Boolean(state.readonly);
+  sourceEditor.readOnly = locked;
 }
 
 function fmtNumber(value, digits = 2) {
@@ -1699,9 +1712,7 @@ function fmtNumber(value, digits = 2) {
 
 function updateMetrics(metrics) {
   state.metrics = metrics || null;
-  rebuildBed();
-  updateHud();
-  if (state.sectionMode) updateSectionFromState();
+  refreshBedAndFit();
 }
 
 function setTab(tab) {
@@ -1726,7 +1737,11 @@ function setDesignLabel() {
     designLabel.textContent = 'No design selected';
     return;
   }
-  designLabel.textContent = state.readonly ? `${state.design} · read-only` : state.design;
+  if (state.previewingVersion) {
+    designLabel.textContent = `${state.design} · ${state.previewingVersion.label} (read-only)`;
+    return;
+  }
+  designLabel.textContent = state.designReadonly ? `${state.design} · read-only` : state.design;
 }
 
 function setSourceStatus(text) {
@@ -1797,6 +1812,7 @@ function scheduleAutoApply() {
 }
 
 function updateParamValue(name, value) {
+  if (isVersionPreviewing()) return;
   state.values[name] = value;
   syncParamControl(name, value);
   updateDirtyUi();
@@ -2050,20 +2066,13 @@ function updateHud() {
   let danger = false;
   if (profile && profile.size && metrics && metrics.bbox) {
     const fit = evaluateBedFit(metrics.bbox, profile);
-    if (fit.fits && !fit.belowBed) {
-      suffix = ` · ${fit.summary}`;
-    } else {
-      const parts = [];
-      if (!fit.fits) {
-        danger = true;
-        parts.push(fit.summary);
-      }
-      if (fit.belowBed) {
-        danger = true;
-        parts.push('Z < 0');
-      }
-      if (parts.length > 0) suffix = ` · ${parts.join(' · ')}`;
+    const parts = [fit.summary];
+    if (!fit.fits) danger = true;
+    if (fit.belowBed) {
+      danger = true;
+      parts.push('Z < 0');
     }
+    suffix = ` · ${parts.join(' · ')}`;
   }
   hud.textContent = `${base}${suffix}`;
   hud.classList.toggle('danger', danger);
@@ -2307,12 +2316,8 @@ function triggerDownload(url, filename) {
 
 function downloadCurrentStl() {
   if (!state.currentStlBase64) return;
-  const binary = atob(state.currentStlBase64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  const blob = new Blob([bytes], { type: 'application/sla' });
+  const buffer = base64ToArrayBuffer(state.currentStlBase64);
+  const blob = new Blob([buffer], { type: 'application/sla' });
   const url = URL.createObjectURL(blob);
   const filename = state.currentStlFilename || `${state.design || 'model'}.stl`;
   triggerDownload(url, filename);
@@ -2333,7 +2338,11 @@ function snapshotPng() {
   output.height = source.height;
   const context = output.getContext('2d');
   if (!context) return;
-  context.fillStyle = themeColor('background', 'black');
+  const bodyBg = getComputedStyle(document.body).backgroundColor;
+  context.fillStyle =
+    bodyBg && bodyBg !== 'rgba(0, 0, 0, 0)' && bodyBg !== 'transparent'
+      ? bodyBg
+      : themeColor('background', 'Canvas');
   context.fillRect(0, 0, output.width, output.height);
   context.drawImage(source, 0, 0);
   let dataUrl = '';
@@ -2423,6 +2432,14 @@ function hideVersionBanner() {
   versionBannerText.textContent = '';
 }
 
+function isCurrentVersion(currentVersion, versionId) {
+  if (currentVersion === null || currentVersion === undefined) return false;
+  const cur = String(currentVersion);
+  const vid = String(versionId);
+  if (cur === vid) return true;
+  return /^\d+$/.test(cur) && /^\d+$/.test(vid) && Number(cur) === Number(vid);
+}
+
 function rebuildHistoryPanel() {
   const versions = Array.isArray(state.versions) ? state.versions : [];
   if (versions.length === 0) {
@@ -2442,10 +2459,7 @@ function rebuildHistoryPanel() {
     row.className = 'history-row';
     const isPreviewing =
       state.previewingVersion && state.previewingVersion.id === version.id;
-    const isCurrent =
-      state.currentVersion !== null &&
-      state.currentVersion !== undefined &&
-      String(state.currentVersion) === String(version.id);
+    const isCurrent = isCurrentVersion(state.currentVersion, version.id);
     row.classList.toggle('previewing', Boolean(isPreviewing));
     row.classList.toggle('current', isCurrent);
     const title = document.createElement('span');
@@ -2507,7 +2521,7 @@ async function previewVersion(version) {
     updateActionButtons();
     emitStatus('ready', {
       design: designName,
-      readonly: true,
+      readonly: isEditingLocked(),
       metrics: result.metrics || null
     });
   } catch (err) {
@@ -2926,7 +2940,7 @@ async function runPreview(params, designName, generation) {
 }
 
 async function requestPreview(params) {
-  if (!state.design) return;
+  if (!state.design || isVersionPreviewing()) return;
   if (autoApplyTimer) {
     window.clearTimeout(autoApplyTimer);
     autoApplyTimer = 0;
@@ -2972,6 +2986,13 @@ function applySaveSuccess(result) {
     );
   }
   state.hasPreviewOverride = false;
+  if (Array.isArray(result.versions)) {
+    state.versions = result.versions.slice();
+    if (result.current_version !== undefined) {
+      state.currentVersion = result.current_version;
+    }
+    rebuildHistoryPanel();
+  }
   updateMetrics(result.metrics || result);
   setDesignLabel();
   rebuildParamPanel();
@@ -3131,6 +3152,7 @@ async function loadDesign(name, { autoFrame = true } = {}) {
     state.selectedNoteId = null;
     afterNotesChanged();
     clearMeasurement();
+    rememberStl(null, null);
   }
   renderGeneration += 1;
   queuedPreviewParams = null;
@@ -3195,10 +3217,12 @@ async function loadDesign(name, { autoFrame = true } = {}) {
         metrics: data.metrics || null
       });
     } catch (err) {
+      rememberStl(null, null);
       showBanner(`Unable to parse STL: ${err && err.message ? err.message : 'unknown error'}`);
       emitStatus('error', { design: name, message: 'Unable to parse STL' });
     }
   } else {
+    rememberStl(null, null);
     const err = modelResult.reason || {};
     const message = friendlyError(err);
     showBanner(message);
@@ -3334,6 +3358,7 @@ function handleHostMessage(data) {
       state.versions = [];
       state.currentVersion = null;
       state.previewingVersion = null;
+      rememberStl(null, null);
       hideVersionBanner();
       rebuildHistoryPanel();
       afterNotesChanged();
@@ -3537,6 +3562,13 @@ historyToggle.addEventListener('click', () => {
 btnVersionRestore.addEventListener('click', () => restorePreviewedVersion());
 btnVersionBack.addEventListener('click', () => backToCurrent());
 
+const CAMERA_KEY_PRESETS = {
+  '1': 'iso',
+  '2': 'top',
+  '3': 'front',
+  '4': 'side'
+};
+
 window.addEventListener('keydown', event => {
   const target = event.target;
   const tag =
@@ -3551,20 +3583,9 @@ window.addEventListener('keydown', event => {
   }
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   const key = event.key;
-  if (key === '1') {
-    applyCameraPreset('iso');
-    return;
-  }
-  if (key === '2') {
-    applyCameraPreset('top');
-    return;
-  }
-  if (key === '3') {
-    applyCameraPreset('front');
-    return;
-  }
-  if (key === '4') {
-    applyCameraPreset('side');
+  const preset = CAMERA_KEY_PRESETS[key];
+  if (preset) {
+    applyCameraPreset(preset);
     return;
   }
   if (key === 'f' || key === 'F') {

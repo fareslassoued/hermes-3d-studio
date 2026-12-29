@@ -1148,20 +1148,24 @@ def save_design(name: str, params: Optional[Mapping[str, Any]] = None) -> Dict[s
     ctx = _require_writable_design(name)
     cleaned = _validate_param_overrides(params)
     scad_path = ctx["scad_path"]
-    lock = _design_lock(name, ctx["root"])
+    root = ctx["root"]
+    lock = _design_lock(name, root)
     with lock:
         source = _read_text_exact(scad_path)
-        if (ctx["design_dir"] / "versions").is_dir():
-            _snapshot_current_version_if_needed(
-                ctx,
-                source,
-                source_tag="viewer-save",
-                note="Auto-snapshot before viewer save",
-            )
         try:
             updated_source, _changed = scad_parser.rewrite_parameters(source, cleaned)
         except (ValueError, TypeError) as exc:
             raise InvalidParamsError(str(exc))
+        versions_dir = ctx["design_dir"] / "versions"
+        if versions_dir.exists() or versions_dir.is_symlink():
+            safe_versions = _ensure_within(versions_dir, root)
+            if safe_versions.is_dir():
+                _snapshot_current_version_if_needed(
+                    ctx,
+                    source,
+                    source_tag="viewer-save",
+                    note="Auto-snapshot before viewer save",
+                )
         _atomic_write_text(scad_path, updated_source)
         public_params = scad_parser.public_parameters(scad_parser.parse_parameters(updated_source))
         try:
@@ -1171,7 +1175,11 @@ def save_design(name: str, params: Optional[Mapping[str, Any]] = None) -> Dict[s
             exc.extra.setdefault("params", public_params)
             raise
         meta = model_meta(name)
-        return _save_response(name, updated_source, data, metrics, render_info, meta)
+        version_data = _list_versions_unlocked(ctx)
+        payload = _save_response(name, updated_source, data, metrics, render_info, meta)
+        payload["versions"] = version_data["versions"]
+        payload["current_version"] = version_data["current_version"]
+        return payload
 
 
 def save_source(name: str, scad: Any) -> Dict[str, Any]:
@@ -1188,16 +1196,20 @@ def save_source(name: str, scad: Any) -> Dict[str, Any]:
     if len(encoded) > MAX_SOURCE_BYTES:
         raise DesignStoreError(413, "source_too_large", "Source exceeds the 512 KB limit.")
     scad_path = ctx["scad_path"]
-    lock = _design_lock(name, ctx["root"])
+    root = ctx["root"]
+    lock = _design_lock(name, root)
     with lock:
         previous_source = _read_text_exact(scad_path)
-        if (ctx["design_dir"] / "versions").is_dir():
-            _snapshot_current_version_if_needed(
-                ctx,
-                previous_source,
-                source_tag="viewer-save",
-                note="Auto-snapshot before viewer save",
-            )
+        versions_dir = ctx["design_dir"] / "versions"
+        if versions_dir.exists() or versions_dir.is_symlink():
+            safe_versions = _ensure_within(versions_dir, root)
+            if safe_versions.is_dir():
+                _snapshot_current_version_if_needed(
+                    ctx,
+                    previous_source,
+                    source_tag="viewer-save",
+                    note="Auto-snapshot before viewer save",
+                )
         _atomic_write_text(scad_path, scad)
         public_params = scad_parser.public_parameters(scad_parser.parse_parameters(scad))
         try:
@@ -1207,7 +1219,11 @@ def save_source(name: str, scad: Any) -> Dict[str, Any]:
             exc.extra.setdefault("params", public_params)
             raise
         meta = model_meta(name)
-        return _save_response(name, scad, data, metrics, render_info, meta)
+        version_data = _list_versions_unlocked(ctx)
+        payload = _save_response(name, scad, data, metrics, render_info, meta)
+        payload["versions"] = version_data["versions"]
+        payload["current_version"] = version_data["current_version"]
+        return payload
 
 
 # ── Design version history ──────────────────────────────────────────────────
@@ -1227,12 +1243,13 @@ def validate_version_id(version_id: Any) -> str:
     return version_id
 
 
-def _read_json_object(path: Path) -> Optional[Dict[str, Any]]:
+def _safe_read_json_object(path: Path, root: Path) -> Optional[Dict[str, Any]]:
     try:
-        if not path.is_file():
+        safe_path = _ensure_within(path, root)
+        if not safe_path.is_file():
             return None
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError, TypeError):
+        data = json.loads(safe_path.read_text(encoding="utf-8"))
+    except (DesignStoreError, OSError, UnicodeDecodeError, ValueError, TypeError):
         return None
     return data if isinstance(data, dict) else None
 
@@ -1252,9 +1269,17 @@ def _list_versions_unlocked(ctx: Dict[str, Any]) -> Dict[str, Any]:
         return {"current_version": None, "versions": []}
     versions_dir = design_dir / "versions"
     versions: List[Dict[str, Any]] = []
-    if versions_dir.is_dir():
+    safe_versions_dir: Optional[Path] = None
+    if versions_dir.exists() or versions_dir.is_symlink():
         try:
-            entries = sorted(versions_dir.iterdir(), key=lambda p: p.name)
+            candidate = _ensure_within(versions_dir, root)
+            if candidate.is_dir():
+                safe_versions_dir = candidate
+        except DesignStoreError:
+            safe_versions_dir = None
+    if safe_versions_dir is not None:
+        try:
+            entries = sorted(safe_versions_dir.iterdir(), key=lambda p: p.name)
         except OSError:
             entries = []
         for entry in entries:
@@ -1263,12 +1288,12 @@ def _list_versions_unlocked(ctx: Dict[str, Any]) -> Dict[str, Any]:
             if entry.name.startswith("."):
                 continue
             try:
+                stem = validate_version_id(entry.stem)
                 safe_entry = _ensure_within(entry, root)
                 stat = safe_entry.stat()
             except (DesignStoreError, OSError):
                 continue
-            stem = safe_entry.stem
-            meta = _read_json_object(versions_dir / f"{stem}.json") or {}
+            meta = _safe_read_json_object(safe_versions_dir / f"{stem}.json", root) or {}
             timestamp = meta.get("timestamp")
             if not isinstance(timestamp, str):
                 timestamp = meta.get("created") if isinstance(meta.get("created"), str) else None
@@ -1293,7 +1318,7 @@ def _list_versions_unlocked(ctx: Dict[str, Any]) -> Dict[str, Any]:
                 }
             )
     versions.sort(key=_version_sort_key, reverse=True)
-    design_meta = _read_json_object(design_dir / "design.json") or {}
+    design_meta = _safe_read_json_object(design_dir / "design.json", root) or {}
     current_version = None
     for key in ("version", "currentVersion", "current_version"):
         if key in design_meta and design_meta[key] is not None:
@@ -1335,11 +1360,11 @@ def _snapshot_current_version_if_needed(
     root = ctx["root"]
     if design_dir is None:
         return None
-    versions_dir = design_dir / "versions"
+    versions_dir = _ensure_within(design_dir / "versions", root)
     versions_dir.mkdir(parents=True, exist_ok=True)
     existing = _list_versions_unlocked(ctx)["versions"]
     if existing:
-        newest_path = versions_dir / existing[0]["filename"]
+        newest_path = _ensure_within(versions_dir / existing[0]["filename"], root)
         try:
             newest_text = _read_text_exact(newest_path)
         except OSError:
@@ -1364,18 +1389,24 @@ def _snapshot_current_version_if_needed(
     }
     _atomic_write_text(json_path, json.dumps(snapshot_meta, ensure_ascii=False, indent=2) + "\n")
     design_json_path = design_dir / "design.json"
-    if design_json_path.exists():
-        design_meta = _read_json_object(design_json_path)
+    if design_json_path.exists() or design_json_path.is_symlink():
+        safe_design_json = _ensure_within(design_json_path, root)
+        design_meta = _safe_read_json_object(safe_design_json, root)
         if isinstance(design_meta, dict):
             updated = dict(design_meta)
-            if "version" in updated:
-                updated["version"] = next_num
-            elif "currentVersion" in updated:
-                updated["currentVersion"] = next_num
+            matched_key = None
+            for key in ("version", "currentVersion", "current_version"):
+                if key in updated:
+                    matched_key = key
+                    break
+            target_key = matched_key or "version"
+            existing_val = updated.get(target_key)
+            if isinstance(existing_val, int) and not isinstance(existing_val, bool):
+                updated[target_key] = max(next_num, existing_val + 1)
             else:
-                updated["version"] = next_num
+                updated[target_key] = next_num
             _atomic_write_text(
-                design_json_path,
+                safe_design_json,
                 json.dumps(updated, ensure_ascii=False, indent=2) + "\n",
             )
     return {"id": version_id, "version": next_num, **snapshot_meta}
@@ -1457,9 +1488,11 @@ def restore_version(name: str, version_id: Any) -> Dict[str, Any]:
             exc.extra.setdefault("params", public_params)
             raise
         meta = model_meta(name)
+        version_data = _list_versions_unlocked(ctx)
         payload = _save_response(name, target_source, data, metrics, render_info, meta)
         payload["restored_version"] = cleaned_version
-        payload["versions"] = _list_versions_unlocked(ctx)["versions"]
+        payload["versions"] = version_data["versions"]
+        payload["current_version"] = version_data["current_version"]
         return payload
 
 

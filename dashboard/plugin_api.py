@@ -31,24 +31,22 @@ _STATIC_DIR = _HERE / "static"
 _VENDOR_DIR = _STATIC_DIR / "vendor"
 _VIEWER_HTML = _STATIC_DIR / "viewer.html"
 
-_STATIC_FILES = {
-    "three.module.min.js": "application/javascript; charset=utf-8",
-    "STLLoader.js": "application/javascript; charset=utf-8",
-    "OrbitControls.js": "application/javascript; charset=utf-8",
-    "LICENSE": "text/plain; charset=utf-8",
-    "VERSION.txt": "text/plain; charset=utf-8",
-}
-_STATIC_EXTRA_FILES = {
-    "viewer-tools.js": "application/javascript; charset=utf-8",
+_STATIC_ASSETS: Dict[str, Tuple[Path, str]] = {
+    "three.module.min.js": (_VENDOR_DIR / "three.module.min.js", "application/javascript; charset=utf-8"),
+    "STLLoader.js": (_VENDOR_DIR / "STLLoader.js", "application/javascript; charset=utf-8"),
+    "OrbitControls.js": (_VENDOR_DIR / "OrbitControls.js", "application/javascript; charset=utf-8"),
+    "LICENSE": (_VENDOR_DIR / "LICENSE", "text/plain; charset=utf-8"),
+    "VERSION.txt": (_VENDOR_DIR / "VERSION.txt", "text/plain; charset=utf-8"),
+    "viewer-tools.js": (_STATIC_DIR / "viewer-tools.js", "application/javascript; charset=utf-8"),
 }
 
 # Import-map values in viewer.html that get inlined for the data:-URL bundle.
-_BUNDLE_JS_FILES = (
+_BUNDLE_JS_ASSETS = (
     "three.module.min.js",
     "STLLoader.js",
     "OrbitControls.js",
+    "viewer-tools.js",
 )
-_BUNDLE_EXTRA_JS_FILES = ("viewer-tools.js",)
 
 _bundle_lock = threading.Lock()
 _bundle_cache: Dict[str, Any] = {"key": None, "html": None, "version": None}
@@ -111,21 +109,14 @@ def _data_url_for(path: Path) -> str:
 
 def _build_viewer_bundle() -> Tuple[str, str]:
     """Return (html, version), cached by the mtimes of its inputs."""
-    files = (
-        [_VIEWER_HTML]
-        + [_VENDOR_DIR / name for name in _BUNDLE_JS_FILES]
-        + [_STATIC_DIR / name for name in _BUNDLE_EXTRA_JS_FILES]
-    )
+    files = [_VIEWER_HTML] + [_STATIC_ASSETS[name][0] for name in _BUNDLE_JS_ASSETS]
     key = tuple((str(p), p.stat().st_mtime_ns) for p in files)
     with _bundle_lock:
         if _bundle_cache["key"] == key and _bundle_cache["html"] is not None:
             return _bundle_cache["html"], _bundle_cache["version"]
         html = _VIEWER_HTML.read_text(encoding="utf-8")
-        for name in _BUNDLE_JS_FILES:
-            data_url = _data_url_for(_VENDOR_DIR / name)
-            html = html.replace(f'"./static/{name}"', json.dumps(data_url))
-        for name in _BUNDLE_EXTRA_JS_FILES:
-            data_url = _data_url_for(_STATIC_DIR / name)
+        for name in _BUNDLE_JS_ASSETS:
+            data_url = _data_url_for(_STATIC_ASSETS[name][0])
             html = html.replace(f'"./static/{name}"', json.dumps(data_url))
         version = _plugin_version()
         _bundle_cache.update({"key": key, "html": html, "version": version})
@@ -149,21 +140,12 @@ def get_viewer() -> Response:
 @router.get("/static/{file:path}")
 def get_static_file(file: str) -> Response:
     try:
-        if (
-            not file
-            or "/" in file
-            or "\\" in file
-            or ".." in file
-            or "\x00" in file
-            or (file not in _STATIC_FILES and file not in _STATIC_EXTRA_FILES)
-        ):
+        asset = _STATIC_ASSETS.get(file) if (
+            file and "/" not in file and "\\" not in file and ".." not in file and "\x00" not in file
+        ) else None
+        if asset is None:
             return _json_error(404, "not_found", "Static asset not found.")
-        if file in _STATIC_EXTRA_FILES:
-            media_type = _STATIC_EXTRA_FILES[file]
-            path = _STATIC_DIR / file
-        else:
-            media_type = _STATIC_FILES[file]
-            path = _VENDOR_DIR / file
+        path, media_type = asset
         data = path.read_bytes()
         return Response(
             content=data,
