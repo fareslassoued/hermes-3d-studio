@@ -18,7 +18,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Body
 from fastapi.responses import JSONResponse, Response
 
 logger = logging.getLogger(__name__)
@@ -211,10 +211,14 @@ def get_model_meta(name: str) -> Response:
 
 
 @router.get("/model/{name}")
-def get_model(name: str, format: Optional[str] = None) -> Response:
+def get_model(
+    name: str,
+    format: Optional[str] = None,
+    auto_render: bool = False,
+) -> Response:
     try:
         if format == "json":
-            data = design_store.model_json(name)
+            data = design_store.model_json(name, auto_render=auto_render)
             return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
         info = design_store.resolve_model(name, with_metrics=False)
         payload = info["path"].read_bytes()
@@ -231,6 +235,58 @@ def get_model(name: str, format: Optional[str] = None) -> Response:
         return _json_error(500, "internal_error", "Unable to serve the model.")
 
 
+@router.get("/renders/{token}")
+def get_render(token: str) -> Response:
+    try:
+        payload = design_store.read_preview(token)
+        return Response(
+            content=payload,
+            media_type="application/sla",
+            headers={"Cache-Control": "no-store"},
+        )
+    except DesignStoreError as exc:
+        return _error_from_exception(exc)
+    except Exception:
+        logger.exception("Failed to serve preview render")
+        return _json_error(500, "internal_error", "Unable to serve the preview render.")
+
+
+@router.post("/render")
+def post_render(payload: Any = Body(default=None)) -> Response:
+    try:
+        if not isinstance(payload, dict):
+            raise DesignStoreError(400, "invalid_payload", "A JSON object body is required.")
+        design = payload.get("design")
+        if not isinstance(design, str) or not design:
+            raise DesignStoreError(400, "invalid_design", "A design name is required.")
+        params = payload.get("params", {})
+        data = design_store.render_preview(design, params)
+        return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+    except DesignStoreError as exc:
+        return _error_from_exception(exc)
+    except Exception:
+        logger.exception("Failed to render preview")
+        return _json_error(500, "internal_error", "Unable to render the preview.")
+
+
+@router.post("/save")
+def post_save(payload: Any = Body(default=None)) -> Response:
+    try:
+        if not isinstance(payload, dict):
+            raise DesignStoreError(400, "invalid_payload", "A JSON object body is required.")
+        design = payload.get("design")
+        if not isinstance(design, str) or not design:
+            raise DesignStoreError(400, "invalid_design", "A design name is required.")
+        params = payload.get("params", {})
+        data = design_store.save_design(design, params)
+        return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+    except DesignStoreError as exc:
+        return _error_from_exception(exc)
+    except Exception:
+        logger.exception("Failed to save design")
+        return _json_error(500, "internal_error", "Unable to save the design.")
+
+
 @router.get("/design/{name}")
 def get_design(name: str) -> Response:
     try:
@@ -241,6 +297,21 @@ def get_design(name: str) -> Response:
     except Exception:
         logger.exception("Failed to read design %r", name)
         return _json_error(500, "internal_error", "Unable to read the design.")
+
+
+@router.post("/design/{name}/source")
+def post_design_source(name: str, payload: Any = Body(default=None)) -> Response:
+    try:
+        if not isinstance(payload, dict):
+            raise DesignStoreError(400, "invalid_payload", "A JSON object body is required.")
+        scad = payload.get("scad")
+        data = design_store.save_source(name, scad)
+        return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+    except DesignStoreError as exc:
+        return _error_from_exception(exc)
+    except Exception:
+        logger.exception("Failed to save design source %r", name)
+        return _json_error(500, "internal_error", "Unable to save the design source.")
 
 
 @router.get("/model/{rest:path}")

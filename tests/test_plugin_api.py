@@ -288,3 +288,268 @@ def test_model_meta_no_model_workspace_design(client, workspace_env):
     resp = client.get("/api/plugins/bambu-lab/model/bare")
     assert resp.status_code == 404
     assert resp.json()["error"] == "no_model"
+
+
+# ── M2: SCAD parameters, OpenSCAD render/save/source ───────────────────────
+
+LIVE_OPENSCAD = Path("/home/far3s/.local/bin/openscad")
+
+
+def require_live_openscad(monkeypatch):
+    if not LIVE_OPENSCAD.is_file():
+        pytest.skip("local OpenSCAD CLI not available")
+    monkeypatch.setenv("OPENSCAD_PATH", str(LIVE_OPENSCAD))
+
+
+def write_fake_openscad(tmp_path: Path, mode: str) -> Path:
+    script = tmp_path / f"api-fake-openscad-{mode}.py"
+    source = f"""#!{sys.executable}
+import shutil
+import sys
+import time
+
+args = sys.argv[1:]
+if "--help" in args:
+    print("OpenSCAD fake --backend=Manifold supported")
+    sys.exit(0)
+out = None
+if "-o" in args:
+    index = args.index("-o")
+    if index + 1 < len(args):
+        out = args[index + 1]
+mode = {mode!r}
+if mode == "sleep":
+    time.sleep(5)
+    sys.exit(0)
+if mode == "fail":
+    sys.stderr.write("ERROR: syntax error near line 4\\n")
+    sys.exit(1)
+if mode == "ok":
+    shutil.copyfile({str(ROOT / 'examples' / 'test-cube.stl')!r}, out)
+    sys.exit(0)
+sys.exit(2)
+"""
+    script.write_text(source, encoding="utf-8")
+    script.chmod(0o755)
+    return script
+
+
+def test_design_endpoint_includes_parsed_params(client, workspace_env):
+    resp = client.get("/api/plugins/bambu-lab/design/test-cube")
+    assert resp.status_code == 200
+    data = resp.json()
+    params = {p["name"]: p for p in data["params"]}
+    assert list(params) == ["width", "depth", "height", "chamfer", "label_style", "$fn"]
+    assert params["width"]["value"] == 20
+    assert params["width"]["min"] == 5 and params["width"]["max"] == 100
+    assert params["width"]["unit"] == "mm"
+    assert params["chamfer"]["value"] is True
+    assert params["label_style"]["options"] == ["clean", "recessed", "raised"]
+    assert "value_start" not in params["width"]
+
+
+def test_render_missing_openscad_and_timeout_are_clean_json(client, workspace_env, tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENSCAD_PATH", str(tmp_path / "missing-openscad"))
+    resp = client.post("/api/plugins/bambu-lab/render", json={"design": "test-cube", "params": {}})
+    assert resp.status_code == 503
+    data = resp.json()
+    assert data["ok"] is False
+    assert data["error"] == "openscad_not_found"
+    assert "OPENSCAD_PATH" in data["message"]
+
+    slow = write_fake_openscad(tmp_path, "sleep")
+    monkeypatch.setenv("OPENSCAD_PATH", str(slow))
+    monkeypatch.setenv("OPENSCAD_RENDER_TIMEOUT", "0.25")
+    resp = client.post("/api/plugins/bambu-lab/render", json={"design": "test-cube", "params": {}})
+    assert resp.status_code == 504
+    data = resp.json()
+    assert data["ok"] is False
+    assert data["error"] == "render_timeout"
+
+    ok = write_fake_openscad(tmp_path, "ok")
+    monkeypatch.setenv("OPENSCAD_PATH", str(ok))
+    resp = client.post("/api/plugins/bambu-lab/render", json={"design": "test-cube", "params": {"width": 33}})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ok"] is True
+    assert data["stl_url"].startswith("/api/plugins/bambu-lab/renders/")
+    token = data["stl_url"].rsplit("/", 1)[-1]
+    assert len(token) == 32
+    render_resp = client.get(f"/api/plugins/bambu-lab/renders/{token}")
+    assert render_resp.status_code == 200
+    assert render_resp.headers["content-type"].startswith(("application/sla", "model/stl"))
+    assert render_resp.content == base64.b64decode(data["stl_base64"])
+
+    assert client.get("/api/plugins/bambu-lab/renders/not-a-token").status_code == 400
+    assert client.get("/api/plugins/bambu-lab/renders/" + "0" * 32).status_code == 404
+
+
+def test_live_render_save_and_edit_source(client, workspace_env, monkeypatch):
+    require_live_openscad(monkeypatch)
+    resp = client.post("/api/plugins/bambu-lab/examples/test-cube/copy")
+    assert resp.status_code == 200
+    design_dir = workspace_env / "test-cube"
+    scad_path = design_dir / "test-cube.scad"
+    export_path = design_dir / "exports" / "test-cube.stl"
+    original_scad = scad_path.read_text(encoding="utf-8")
+    original_stl = export_path.read_bytes()
+
+    # Preview render changes params without touching .scad or exports/.
+    resp = client.post(
+        "/api/plugins/bambu-lab/render",
+        json={"design": "test-cube", "params": {"width": 35, "height": 25}},
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["ok"] is True
+    assert data["bbox"]["size"] == pytest.approx([35.0, 20.0, 25.0], abs=1e-4)
+    assert data["triangles"] > 0
+    assert data["watertight"] is True
+    assert data["elapsed_ms"] >= 0
+    assert data["backend"] in ("manifold", "default")
+    assert scad_path.read_text(encoding="utf-8") == original_scad
+    assert export_path.read_bytes() == original_stl
+
+    meta_before = client.get("/api/plugins/bambu-lab/model/test-cube/meta").json()
+
+    # Save rewrites only parameter literals and promotes a fresh export.
+    resp = client.post(
+        "/api/plugins/bambu-lab/save",
+        json={"design": "test-cube", "params": {"width": 30, "height": 22}},
+    )
+    assert resp.status_code == 200, resp.text
+    saved = resp.json()
+    assert saved["ok"] is True
+    assert saved["design"] == "test-cube"
+    assert saved["bbox"]["size"] == pytest.approx([30.0, 20.0, 22.0], abs=1e-4)
+    assert "width = 30;" in saved["scad"]
+    assert "height = 22;" in saved["scad"]
+    assert "// @param min=5 max=100 step=1 unit=mm" in saved["scad"]
+    assert "/* [Dimensions] */" in saved["scad"]
+    assert "half_w = width / 2;" in scad_path.read_text(encoding="utf-8")
+    saved_params = {p["name"]: p for p in saved["params"]}
+    assert saved_params["width"]["value"] == 30
+    assert saved_params["height"]["value"] == 22
+    assert saved["stl_url"].endswith("/model/test-cube")
+    assert base64.b64decode(saved["stl_base64"]) == export_path.read_bytes()
+    assert saved["model_meta"]["has_model"] is True
+    meta_after = client.get("/api/plugins/bambu-lab/model/test-cube/meta").json()
+    assert meta_after["etag"] != meta_before["etag"]
+    assert meta_after["size"] == export_path.stat().st_size
+
+    model_json = client.get("/api/plugins/bambu-lab/model/test-cube?format=json").json()
+    assert model_json["bbox"]["size"] == pytest.approx([30.0, 20.0, 22.0], abs=1e-4)
+
+    # Editable Source tab save.
+    edited = saved["scad"].replace("width = 30;", "width = 42;")
+    resp = client.post("/api/plugins/bambu-lab/design/test-cube/source", json={"scad": edited})
+    assert resp.status_code == 200, resp.text
+    source_saved = resp.json()
+    assert source_saved["ok"] is True
+    assert source_saved["bbox"]["size"] == pytest.approx([42.0, 20.0, 22.0], abs=1e-4)
+    assert {p["name"]: p for p in source_saved["params"]}["width"]["value"] == 42
+
+
+def test_source_syntax_error_is_422_and_preserves_last_valid_export(client, workspace_env, monkeypatch):
+    require_live_openscad(monkeypatch)
+    assert client.post("/api/plugins/bambu-lab/examples/test-cube/copy").status_code == 200
+    design_dir = workspace_env / "test-cube"
+    export_path = design_dir / "exports" / "test-cube.stl"
+    good_stl = export_path.read_bytes()
+    original_scad = (design_dir / "test-cube.scad").read_text(encoding="utf-8")
+    bad_source = original_scad.replace("width = 20;", "width = 24;") + "\ncube([; // broken\n"
+
+    resp = client.post("/api/plugins/bambu-lab/design/test-cube/source", json={"scad": bad_source})
+    assert resp.status_code == 422
+    data = resp.json()
+    assert data["ok"] is False
+    assert data["error"] == "render_failed"
+    assert data["scad_saved"] is True
+    assert isinstance(data.get("params"), list)
+    assert isinstance(data["message"], str) and data["message"]
+    assert export_path.read_bytes() == good_stl
+    assert (design_dir / "test-cube.scad").read_text(encoding="utf-8") == bad_source
+    # The raw model route keeps serving the last valid mesh.
+    raw = client.get("/api/plugins/bambu-lab/model/test-cube")
+    assert raw.status_code == 200
+    assert raw.content == good_stl
+
+
+def test_readonly_save_source_and_validation_errors(client, workspace_env):
+    resp = client.post("/api/plugins/bambu-lab/save", json={"design": "test-cube", "params": {"width": 30}})
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "readonly_design"
+
+    resp = client.post(
+        "/api/plugins/bambu-lab/design/test-cube/source",
+        json={"scad": "width = 30;\n"},
+    )
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "readonly_design"
+
+    assert client.post("/api/plugins/bambu-lab/examples/test-cube/copy").status_code == 200
+    resp = client.post(
+        "/api/plugins/bambu-lab/design/test-cube/source",
+        json={"scad": "cube(1);\x00"},
+    )
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "invalid_source"
+    resp = client.post(
+        "/api/plugins/bambu-lab/design/test-cube/source",
+        json={"scad": "x" * (512 * 1024 + 1)},
+    )
+    assert resp.status_code == 413
+    assert resp.json()["error"] == "source_too_large"
+
+    resp = client.post("/api/plugins/bambu-lab/render", json={"design": "test-cube", "params": {"bad key": 1}})
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "invalid_params"
+
+    resp = client.post("/api/plugins/bambu-lab/render", json={"params": {}})
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "invalid_design"
+
+    resp = client.post("/api/plugins/bambu-lab/render")
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "invalid_payload"
+
+
+def test_live_bundled_readonly_preview_works_without_touching_example(client, workspace_env, monkeypatch):
+    require_live_openscad(monkeypatch)
+    example_scad = (ROOT / "examples" / "test-cube.scad").read_bytes()
+    example_stl = (ROOT / "examples" / "test-cube.stl").read_bytes()
+    resp = client.post(
+        "/api/plugins/bambu-lab/render",
+        json={"design": "test-cube", "params": {"width": 31, "height": 17}},
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["bbox"]["size"] == pytest.approx([31.0, 20.0, 17.0], abs=1e-4)
+    assert (ROOT / "examples" / "test-cube.scad").read_bytes() == example_scad
+    assert (ROOT / "examples" / "test-cube.stl").read_bytes() == example_stl
+
+
+def test_auto_render_creates_preview_for_scad_only_design(client, workspace_env, monkeypatch):
+    design = workspace_env / "auto"
+    design.mkdir(parents=True)
+    (design / "auto.scad").write_text("cube([12, 8, 6]);\n", encoding="utf-8")
+
+    resp = client.get("/api/plugins/bambu-lab/model/auto?format=json")
+    assert resp.status_code == 404
+    assert resp.json()["error"] == "no_model"
+
+    require_live_openscad(monkeypatch)
+    resp = client.get("/api/plugins/bambu-lab/model/auto?format=json&auto_render=1")
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["ok"] is True
+    assert data.get("rendered") is True
+    assert data["bbox"]["size"] == pytest.approx([12.0, 8.0, 6.0], abs=1e-4)
+    assert base64.b64decode(data["stl_base64"]).startswith(b"solid")
+    # Auto render is a preview: nothing promoted into exports/.
+    assert not (design / "exports" / "auto.stl").exists()
+
+    monkeypatch.setenv("OPENSCAD_PATH", str(workspace_env.parent / "missing-openscad"))
+    resp = client.get("/api/plugins/bambu-lab/model/auto?format=json&auto_render=1")
+    assert resp.status_code == 503
+    assert resp.json()["error"] == "openscad_not_found"

@@ -119,9 +119,22 @@ function normalizeRestError(err) {
       body = null
     }
   }
+  const rawMessage = err && typeof err.message === 'string' ? err.message : ''
+  if (!body || typeof body !== 'object') {
+    const brace = rawMessage.indexOf('{')
+    if (brace >= 0) {
+      try {
+        const parsed = JSON.parse(rawMessage.slice(brace))
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) body = parsed
+      } catch (_err) {
+        body = null
+      }
+    }
+  }
   if (!body || typeof body !== 'object') body = null
   const code = (body && body.error) || (err && err.code) || 'request_failed'
-  const message = (body && body.message) || (err && err.message) || 'Backend request failed.'
+  const fallbackMessage = rawMessage.replace(/^\d{3}:\s*/, '')
+  const message = (body && body.message) || fallbackMessage || 'Backend request failed.'
   return {
     status: typeof status === 'number' ? status : null,
     code,
@@ -193,7 +206,7 @@ function ViewerPane({ ctx }) {
   const [selectedDesign, setSelectedDesign] = useState(null)
   const [copying, setCopying] = useState(false)
   const [viewerStatus, setViewerStatus] = useState({ status: 'idle', message: '' })
-  const [dirty, setDirty] = useState(false)
+  const [dirtyInfo, setDirtyInfo] = useState({ dirty: false, changed: [], sourceDirty: false })
 
   const bundleQuery = useQuery({
     queryKey: [PLUGIN_ID, 'viewer-bundle'],
@@ -291,7 +304,11 @@ function ViewerPane({ ctx }) {
         return
       }
       if (data.type === 'dirty') {
-        setDirty(Boolean(data.dirty))
+        setDirtyInfo({
+          dirty: Boolean(data.dirty),
+          changed: Array.isArray(data.changed) ? data.changed : [],
+          sourceDirty: Boolean(data.sourceDirty)
+        })
         return
       }
       if (data.type === 'request') {
@@ -391,11 +408,22 @@ function ViewerPane({ ctx }) {
   const statusLabel =
     viewerStatus.status === 'loading'
       ? 'Loading…'
-      : viewerStatus.status === 'error'
-        ? viewerStatus.message || 'Error'
-        : viewerStatus.status === 'ready'
-          ? 'Ready'
-          : 'Idle'
+      : viewerStatus.status === 'rendering'
+        ? 'Rendering…'
+        : viewerStatus.status === 'saving'
+          ? 'Saving…'
+          : viewerStatus.status === 'queued'
+            ? 'Queued…'
+            : viewerStatus.status === 'error'
+              ? viewerStatus.message || 'Error'
+              : viewerStatus.status === 'ready'
+                ? 'Ready'
+                : 'Idle'
+  const dirtyLabel = dirtyInfo.changed.length
+    ? `modified (${dirtyInfo.changed.length})`
+    : dirtyInfo.sourceDirty
+      ? 'modified source'
+      : 'modified'
 
   return jsxs('div', {
     className: 'flex h-full min-h-0 flex-col',
@@ -479,14 +507,14 @@ function ViewerPane({ ctx }) {
             title: statusLabel,
             children: statusLabel
           }),
-          dirty
+          dirtyInfo.dirty
             ? jsx('span', {
                 style: {
                   ...badgeStyle,
                   borderColor: 'var(--ui-accent, var(--accent, Highlight))',
                   color: 'var(--ui-accent, var(--accent, Highlight))'
                 },
-                children: 'modified'
+                children: dirtyLabel
               })
             : null
         ]

@@ -48,6 +48,9 @@
     background: color-mix(in srgb, var(--viewer-accent) 20%, transparent);
     border-color: var(--viewer-accent);
   }
+  input[type="checkbox"], input[type="range"] {
+    accent-color: var(--viewer-accent);
+  }
   #app {
     position: absolute;
     inset: 0;
@@ -99,9 +102,34 @@
     inset: 0;
     display: none;
     padding: 8px;
-    background: color-mix(in srgb, var(--viewer-card) 88%, transparent);
+    gap: 6px;
+    flex-direction: column;
+    background: color-mix(in srgb, var(--viewer-card) 90%, transparent);
   }
-  #source-pane.visible { display: flex; flex-direction: column; gap: 6px; }
+  #source-pane.visible { display: flex; }
+  #source-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+  }
+  #source-status {
+    color: var(--viewer-text-secondary);
+    margin-right: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #source-readonly-hint {
+    display: none;
+    padding: 4px 6px;
+    border: 1px solid var(--viewer-stroke);
+    border-radius: 6px;
+    color: var(--viewer-text-secondary);
+    align-items: center;
+    gap: 6px;
+  }
+  #source-readonly-hint.visible { display: flex; }
   #source-editor {
     flex: 1 1 auto;
     width: 100%;
@@ -117,6 +145,153 @@
     white-space: pre;
     tab-size: 2;
   }
+  #param-panel {
+    width: 198px;
+    flex: 0 0 198px;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid var(--viewer-stroke);
+    background: color-mix(in srgb, var(--viewer-card) 82%, transparent);
+  }
+  #param-panel.collapsed { display: none; }
+  #param-header {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--viewer-stroke);
+    flex: 0 0 auto;
+  }
+  #param-title { font-weight: 600; }
+  #dirty-badge {
+    display: none;
+    margin-left: auto;
+    padding: 1px 5px;
+    border-radius: 999px;
+    border: 1px solid var(--viewer-accent);
+    color: var(--viewer-accent);
+    font-size: 10px;
+    white-space: nowrap;
+  }
+  #dirty-badge.visible { display: inline-block; }
+  #param-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 4px 8px 8px;
+  }
+  #param-empty {
+    color: var(--viewer-text-secondary);
+    padding: 8px 0;
+  }
+  .param-section {
+    margin-top: 8px;
+  }
+  .param-section:first-child { margin-top: 2px; }
+  .param-section-title {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--viewer-text-secondary);
+    margin-bottom: 4px;
+  }
+  .param-row {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 5px 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--viewer-stroke) 45%, transparent);
+  }
+  .param-row:last-child { border-bottom: none; }
+  .param-label-line {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .param-label {
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .param-unit {
+    color: var(--viewer-text-secondary);
+    font-size: 10px;
+  }
+  .param-dirty-dot {
+    display: none;
+    margin-left: auto;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--viewer-accent);
+    flex: 0 0 auto;
+  }
+  .param-row.changed .param-dirty-dot { display: inline-block; }
+  .param-controls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .param-controls input[type="number"],
+  .param-controls input[type="text"],
+  .param-controls select {
+    width: 100%;
+    min-width: 0;
+    padding: 2px 4px;
+    border-radius: 5px;
+    border: 1px solid var(--viewer-stroke);
+    background: transparent;
+  }
+  .param-controls input[type="range"] {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 60px;
+  }
+  .param-controls input[type="number"] {
+    flex: 0 0 58px;
+    width: 58px;
+  }
+  .param-controls select { flex: 1 1 auto; }
+  .param-controls option {
+    background: var(--viewer-card);
+    color: var(--viewer-text-primary);
+  }
+  .param-comment {
+    font-size: 10px;
+    color: var(--viewer-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #param-actions {
+    flex: 0 0 auto;
+    border-top: 1px solid var(--viewer-stroke);
+    padding: 6px 8px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  #param-button-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  #param-hint {
+    color: var(--viewer-text-secondary);
+    font-size: 10px;
+    display: none;
+  }
+  #param-hint.visible { display: block; }
+  #auto-apply-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--viewer-text-secondary);
+    font-size: 11px;
+  }
   #banner {
     position: absolute;
     top: 8px;
@@ -130,6 +305,8 @@
     background: color-mix(in srgb, var(--viewer-card) 90%, transparent);
     color: var(--viewer-destructive);
     white-space: pre-wrap;
+    max-height: 40%;
+    overflow-y: auto;
   }
   #banner.visible { display: block; }
   #hud {
@@ -198,6 +375,7 @@
       <button type="button" id="btn-material" title="Toggle material">Material: Standard</button>
       <button type="button" id="btn-edges" class="active" title="Toggle CAD edges">Edges</button>
     </div>
+    <button type="button" id="btn-params-toggle" class="active" title="Show or hide parameters">Parameters</button>
     <div id="design-label">No design selected</div>
   </div>
   <div id="main">
@@ -208,9 +386,40 @@
       <div id="empty-hint">Waiting for a design…</div>
       <div id="hud">Demo cube</div>
       <div id="source-pane">
-        <textarea id="source-editor" readonly spellcheck="false" aria-label="OpenSCAD source"></textarea>
+        <div id="source-toolbar">
+          <span id="source-status"></span>
+          <button type="button" id="btn-source-save">Save &amp; Render</button>
+          <button type="button" id="btn-source-revert">Revert</button>
+        </div>
+        <div id="source-readonly-hint">
+          <span>Copy to workspace to edit</span>
+          <button type="button" id="btn-source-copy">Copy to workspace</button>
+        </div>
+        <textarea id="source-editor" spellcheck="false" aria-label="OpenSCAD source"></textarea>
       </div>
     </div>
+    <aside id="param-panel" aria-label="Model parameters">
+      <div id="param-header">
+        <span id="param-title">Parameters</span>
+        <span id="dirty-badge">Modified vs saved</span>
+      </div>
+      <div id="param-scroll">
+        <div id="param-form"></div>
+        <div id="param-empty">No parameters found.</div>
+      </div>
+      <div id="param-actions">
+        <div id="auto-apply-row">
+          <input type="checkbox" id="auto-apply-toggle">
+          <label for="auto-apply-toggle">Auto-apply</label>
+        </div>
+        <div id="param-button-row">
+          <button type="button" id="btn-apply">Apply</button>
+          <button type="button" id="btn-save">Save to .scad</button>
+          <button type="button" id="btn-reset">Reset</button>
+        </div>
+        <div id="param-hint">Bundled example is read-only — copy it to your workspace to save changes.</div>
+      </div>
+    </aside>
   </div>
 </div>
 <script type="module">
@@ -228,11 +437,26 @@ const emptyHint = document.getElementById('empty-hint');
 const designLabel = document.getElementById('design-label');
 const sourcePane = document.getElementById('source-pane');
 const sourceEditor = document.getElementById('source-editor');
+const sourceStatus = document.getElementById('source-status');
+const sourceReadonlyHint = document.getElementById('source-readonly-hint');
+const btnSourceSave = document.getElementById('btn-source-save');
+const btnSourceRevert = document.getElementById('btn-source-revert');
+const btnSourceCopy = document.getElementById('btn-source-copy');
 const tabModel = document.getElementById('tab-model');
 const tabSource = document.getElementById('tab-source');
 const btnFit = document.getElementById('btn-fit');
 const btnMaterial = document.getElementById('btn-material');
 const btnEdges = document.getElementById('btn-edges');
+const btnParamsToggle = document.getElementById('btn-params-toggle');
+const paramPanel = document.getElementById('param-panel');
+const paramForm = document.getElementById('param-form');
+const paramEmpty = document.getElementById('param-empty');
+const dirtyBadge = document.getElementById('dirty-badge');
+const autoApplyToggle = document.getElementById('auto-apply-toggle');
+const btnApply = document.getElementById('btn-apply');
+const btnSave = document.getElementById('btn-save');
+const btnReset = document.getElementById('btn-reset');
+const paramHint = document.getElementById('param-hint');
 
 const VAR_COLOR_MAP = {
   textPrimary: ['--ui-text-primary', '--foreground'],
@@ -315,24 +539,50 @@ function emitStatus(status, extra = {}) {
   );
 }
 
+function emitDirty() {
+  if (!EMBEDDED) return;
+  const changed = getChangedNames();
+  const sourceDirty = sourceEditor.value !== state.scadSaved;
+  window.parent.postMessage(
+    {
+      source: 'bambu-viewer',
+      type: 'dirty',
+      dirty: changed.length > 0 || sourceDirty,
+      changed,
+      sourceDirty
+    },
+    '*'
+  );
+}
+
 // ── RPC to the desktop half (or direct HTTP in standalone mode) ────────────
 
 let rpcSeq = 0;
 const pending = new Map();
 
 function makeError(data, fallbackMessage) {
-  const err = new Error(
-    (data && (data.message || data.error)) || fallbackMessage || 'Request failed'
-  );
-  if (data && typeof data === 'object') {
-    err.status = data.status;
-    err.code = data.error || data.code;
-    err.body = data.body && typeof data.body === 'object' ? data.body : data;
-    if (data.body && typeof data.body === 'object') {
-      if (err.message === data.error || !err.message) err.message = data.body.message || err.message;
-      err.code = data.body.error || err.code;
-    }
+  const payload = data && typeof data === 'object' ? data : {};
+  let body = payload.body && typeof payload.body === 'object' ? payload.body : null;
+  if (!body && (payload.error || payload.ok === false || payload.scad_saved !== undefined)) {
+    body = payload;
   }
+  const code =
+    (body && typeof body.error === 'string' ? body.error : null) ||
+    (typeof payload.code === 'string' ? payload.code : null) ||
+    (typeof payload.error === 'string' ? payload.error : null) ||
+    'request_failed';
+  const message =
+    (body && typeof body.message === 'string' ? body.message : null) ||
+    (typeof payload.message === 'string' ? payload.message : null) ||
+    fallbackMessage ||
+    'Request failed';
+  const err = new Error(message);
+  err.status =
+    payload.status ??
+    (payload.error && typeof payload.error === 'object' ? payload.error.status : undefined) ??
+    (body ? body.status : undefined);
+  err.code = code;
+  err.body = body || payload;
   return err;
 }
 
@@ -625,8 +875,76 @@ const state = {
   params: [],
   values: {},
   savedValues: {},
-  metrics: null
+  metrics: null,
+  paramPanelOpen: true,
+  autoApply: false,
+  busy: false
 };
+
+let autoApplyTimer = 0;
+let renderInFlight = false;
+let queuedPreviewParams = null;
+let renderGeneration = 0;
+
+function cloneValues(values) {
+  const copy = {};
+  for (const [key, value] of Object.entries(values || {})) copy[key] = value;
+  return copy;
+}
+
+function valuesFromParams(params) {
+  const values = {};
+  for (const param of params || []) {
+    if (param && typeof param.name === 'string') {
+      values[param.name] = param.value;
+    }
+  }
+  return values;
+}
+
+function valuesEqual(a, b) {
+  if (typeof a === 'number' && typeof b === 'number') {
+    return Math.abs(a - b) < 1e-9;
+  }
+  return a === b;
+}
+
+function getChangedNames() {
+  const changed = [];
+  for (const param of state.params) {
+    const name = param.name;
+    if (!valuesEqual(state.values[name], state.savedValues[name])) {
+      changed.push(name);
+    }
+  }
+  return changed;
+}
+
+function updateDirtyUi() {
+  const changed = getChangedNames();
+  const sourceDirty = sourceEditor.value !== state.scadSaved;
+  const dirty = changed.length > 0 || sourceDirty;
+  dirtyBadge.textContent = changed.length > 0 ? `Modified vs saved (${changed.length})` : 'Modified vs saved';
+  dirtyBadge.classList.toggle('visible', dirty);
+  for (const row of paramForm.querySelectorAll('.param-row')) {
+    const name = row.dataset.param;
+    row.classList.toggle('changed', changed.includes(name));
+  }
+  updateActionButtons();
+  emitDirty();
+}
+
+function updateActionButtons() {
+  btnApply.disabled = !state.design;
+  btnSave.disabled = !state.design || state.readonly || state.busy;
+  btnReset.disabled = !state.design;
+  btnSourceSave.disabled = !state.design || state.readonly || state.busy;
+  btnSourceRevert.disabled = sourceEditor.value === state.scadSaved;
+  btnSourceCopy.disabled = !state.design || !state.readonly || state.busy;
+  paramHint.classList.toggle('visible', Boolean(state.readonly));
+  sourceReadonlyHint.classList.toggle('visible', Boolean(state.readonly));
+  sourceEditor.readOnly = Boolean(state.readonly);
+}
 
 function fmtNumber(value, digits = 2) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
@@ -658,6 +976,13 @@ function setTab(tab) {
   }
 }
 
+function setParamPanelOpen(open) {
+  state.paramPanelOpen = open;
+  paramPanel.classList.toggle('collapsed', !open);
+  btnParamsToggle.classList.toggle('active', open);
+  resize();
+}
+
 function setDesignLabel() {
   if (!state.design) {
     designLabel.textContent = 'No design selected';
@@ -666,14 +991,471 @@ function setDesignLabel() {
   designLabel.textContent = state.readonly ? `${state.design} · read-only` : state.design;
 }
 
+function setSourceStatus(text) {
+  sourceStatus.textContent = text || '';
+}
+
 function applyDesignSource(info) {
-  state.design = info.name || state.design;
   state.readonly = Boolean(info.readonly);
   state.scadSaved = typeof info.scad === 'string' ? info.scad : '';
   sourceEditor.value = state.scadSaved;
-  sourceEditor.readOnly = true;
+  state.params = Array.isArray(info.params) ? info.params : [];
+  state.values = valuesFromParams(state.params);
+  state.savedValues = cloneValues(state.values);
   setDesignLabel();
+  setSourceStatus('');
+  rebuildParamPanel();
+  updateDirtyUi();
+  updateActionButtons();
 }
+
+function friendlyError(err) {
+  if (!err) return 'Unknown error';
+  const message = typeof err.message === 'string' && err.message.trim() ? err.message : 'Request failed.';
+  return message;
+}
+
+// ── Parameter panel ─────────────────────────────────────────────────────────
+
+function parseNumberInput(raw, fallback) {
+  if (raw === '' || raw === null || raw === undefined || String(raw).trim() === '') return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function syncParamControl(name, value) {
+  const row = paramForm.querySelector(`.param-row[data-param="${name}"]`);
+  if (!row) return;
+  const numberInput = row.querySelector('input[type="number"]');
+  const rangeInput = row.querySelector('input[type="range"]');
+  const textInput = row.querySelector('input[type="text"]');
+  const selectInput = row.querySelector('select');
+  const checkbox = row.querySelector('input[type="checkbox"]');
+  if (checkbox) {
+    checkbox.checked = Boolean(value);
+    const boolState = row.querySelector('.param-bool-state');
+    if (boolState) boolState.textContent = value ? 'on' : 'off';
+  }
+  if (selectInput) selectInput.value = String(value);
+  if (numberInput && document.activeElement !== numberInput) {
+    numberInput.value = String(value);
+  }
+  if (rangeInput) rangeInput.value = String(value);
+  if (textInput && document.activeElement !== textInput) {
+    textInput.value = String(value);
+  }
+}
+
+function scheduleAutoApply() {
+  if (!state.autoApply) return;
+  if (autoApplyTimer) window.clearTimeout(autoApplyTimer);
+  autoApplyTimer = window.setTimeout(() => {
+    autoApplyTimer = 0;
+    if (!state.autoApply || !state.design) return;
+    if (getChangedNames().length === 0) return;
+    requestPreview(cloneValues(state.values));
+  }, 400);
+}
+
+function updateParamValue(name, value) {
+  state.values[name] = value;
+  syncParamControl(name, value);
+  updateDirtyUi();
+  scheduleAutoApply();
+}
+
+function optionValueToTyped(raw, param) {
+  if (param.type === 'number') {
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : raw;
+  }
+  if (param.type === 'boolean') return raw === 'true';
+  return raw;
+}
+
+function buildParamRow(param) {
+  const name = param.name;
+  const current = name in state.values ? state.values[name] : param.value;
+  const row = document.createElement('div');
+  row.className = 'param-row';
+  row.dataset.param = name;
+
+  const labelLine = document.createElement('div');
+  labelLine.className = 'param-label-line';
+  const label = document.createElement('span');
+  label.className = 'param-label';
+  label.textContent = name;
+  label.title = param.comment || name;
+  labelLine.appendChild(label);
+  if (param.unit) {
+    const unit = document.createElement('span');
+    unit.className = 'param-unit';
+    unit.textContent = `(${param.unit})`;
+    labelLine.appendChild(unit);
+  }
+  const dot = document.createElement('span');
+  dot.className = 'param-dirty-dot';
+  dot.title = 'Modified vs saved';
+  labelLine.appendChild(dot);
+  row.appendChild(labelLine);
+
+  const controls = document.createElement('div');
+  controls.className = 'param-controls';
+
+  if (Array.isArray(param.options) && param.options.length > 0) {
+    const select = document.createElement('select');
+    select.title = param.comment || name;
+    const optionStrings = param.options.map(option => String(option));
+    if (!optionStrings.includes(String(current))) {
+      optionStrings.unshift(String(current));
+    }
+    for (const option of optionStrings) {
+      const el = document.createElement('option');
+      el.value = option;
+      el.textContent = option;
+      select.appendChild(el);
+    }
+    select.value = String(current);
+    select.addEventListener('change', () => {
+      updateParamValue(name, optionValueToTyped(select.value, param));
+    });
+    controls.appendChild(select);
+  } else if (param.type === 'boolean') {
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = Boolean(current);
+    checkbox.title = param.comment || name;
+    checkbox.addEventListener('change', () => {
+      updateParamValue(name, checkbox.checked);
+    });
+    controls.appendChild(checkbox);
+    const stateLabel = document.createElement('span');
+    stateLabel.className = 'param-unit param-bool-state';
+    stateLabel.textContent = current ? 'on' : 'off';
+    checkbox.addEventListener('change', () => {
+      stateLabel.textContent = checkbox.checked ? 'on' : 'off';
+    });
+    controls.appendChild(stateLabel);
+  } else if (param.type === 'number') {
+    const hasRange = typeof param.min === 'number' && typeof param.max === 'number';
+    const step =
+      typeof param.step === 'number'
+        ? param.step
+        : hasRange && Number.isInteger(param.min) && Number.isInteger(param.max)
+          ? 1
+          : 'any';
+    let rangeInput = null;
+    if (hasRange) {
+      rangeInput = document.createElement('input');
+      rangeInput.type = 'range';
+      rangeInput.min = String(param.min);
+      rangeInput.max = String(param.max);
+      rangeInput.step = String(step === 'any' ? (param.max - param.min) / 100 || 0.01 : step);
+      rangeInput.value = String(current);
+      rangeInput.title = param.comment || name;
+      controls.appendChild(rangeInput);
+    }
+    const numberInput = document.createElement('input');
+    numberInput.type = 'number';
+    numberInput.step = String(step);
+    if (hasRange) {
+      numberInput.min = String(param.min);
+      numberInput.max = String(param.max);
+    }
+    numberInput.value = String(current);
+    numberInput.title = param.comment || name;
+    if (rangeInput) {
+      rangeInput.addEventListener('input', () => {
+        const value = parseNumberInput(rangeInput.value, current);
+        numberInput.value = String(value);
+        updateParamValue(name, value);
+      });
+      rangeInput.addEventListener('change', () => {
+        const value = parseNumberInput(rangeInput.value, current);
+        numberInput.value = String(value);
+        updateParamValue(name, value);
+      });
+    }
+    numberInput.addEventListener('input', () => {
+      const value = parseNumberInput(numberInput.value, null);
+      if (value === null) return;
+      if (rangeInput) rangeInput.value = String(value);
+      updateParamValue(name, value);
+    });
+    numberInput.addEventListener('change', () => {
+      const value = parseNumberInput(numberInput.value, null);
+      if (value === null) {
+        numberInput.value = String(state.values[name]);
+        return;
+      }
+      if (rangeInput) rangeInput.value = String(value);
+      updateParamValue(name, value);
+    });
+    controls.appendChild(numberInput);
+  } else {
+    const textInput = document.createElement('input');
+    textInput.type = 'text';
+    textInput.value = String(current);
+    textInput.title = param.comment || name;
+    textInput.addEventListener('input', () => {
+      updateParamValue(name, textInput.value);
+    });
+    controls.appendChild(textInput);
+  }
+
+  row.appendChild(controls);
+  if (param.comment) {
+    const comment = document.createElement('div');
+    comment.className = 'param-comment';
+    comment.textContent = param.comment;
+    comment.title = param.comment;
+    row.appendChild(comment);
+  }
+  return row;
+}
+
+function rebuildParamPanel() {
+  paramForm.textContent = '';
+  if (!Array.isArray(state.params) || state.params.length === 0) {
+    paramEmpty.style.display = 'block';
+    updateDirtyUi();
+    return;
+  }
+  paramEmpty.style.display = 'none';
+  const groups = new Map();
+  for (const param of state.params) {
+    const section = param.section || 'Parameters';
+    if (!groups.has(section)) groups.set(section, []);
+    groups.get(section).push(param);
+  }
+  for (const [section, params] of groups.entries()) {
+    const group = document.createElement('div');
+    group.className = 'param-section';
+    const title = document.createElement('div');
+    title.className = 'param-section-title';
+    title.textContent = section;
+    group.appendChild(title);
+    for (const param of params) {
+      group.appendChild(buildParamRow(param));
+    }
+    paramForm.appendChild(group);
+  }
+  updateDirtyUi();
+}
+
+// ── Render, save, source actions ────────────────────────────────────────────
+
+async function runPreview(params, designName, generation) {
+  renderInFlight = true;
+  showLoading('Rendering…');
+  emitStatus('rendering', { design: designName });
+  let ok = false;
+  try {
+    const result = await api('apply', { design: designName, params });
+    if (generation !== renderGeneration || state.design !== designName) return;
+    loadModelGeometryFromBase64(result.stl_base64, { autoFrame: false });
+    updateMetrics(result.metrics || result);
+    hideBanner();
+    ok = true;
+    emitStatus('ready', {
+      design: designName,
+      readonly: state.readonly,
+      metrics: result.metrics || null
+    });
+  } catch (err) {
+    if (generation !== renderGeneration || state.design !== designName) return;
+    const message = friendlyError(err);
+    showBanner(message);
+    emitStatus('error', { design: designName, message });
+  } finally {
+    renderInFlight = false;
+    if (generation === renderGeneration) hideLoading();
+  }
+  return ok;
+}
+
+async function requestPreview(params) {
+  if (!state.design) return;
+  if (autoApplyTimer) {
+    window.clearTimeout(autoApplyTimer);
+    autoApplyTimer = 0;
+  }
+  if (renderInFlight) {
+    queuedPreviewParams = cloneValues(params);
+    emitStatus('queued', { design: state.design });
+    return;
+  }
+  const designName = state.design;
+  const generation = renderGeneration;
+  let current = cloneValues(params);
+  while (current) {
+    if (generation !== renderGeneration || state.design !== designName) {
+      queuedPreviewParams = null;
+      return;
+    }
+    await runPreview(current, designName, generation);
+    if (generation !== renderGeneration || state.design !== designName) {
+      queuedPreviewParams = null;
+      return;
+    }
+    current = queuedPreviewParams;
+    queuedPreviewParams = null;
+  }
+}
+
+function applySaveSuccess(result) {
+  if (typeof result.scad === 'string') {
+    state.scadSaved = result.scad;
+    sourceEditor.value = result.scad;
+  }
+  if (Array.isArray(result.params)) {
+    state.params = result.params;
+    state.values = valuesFromParams(result.params);
+    state.savedValues = cloneValues(state.values);
+  }
+  if (result.stl_base64) {
+    loadModelGeometryFromBase64(result.stl_base64, { autoFrame: false });
+  }
+  updateMetrics(result.metrics || result);
+  setDesignLabel();
+  rebuildParamPanel();
+  updateDirtyUi();
+  updateActionButtons();
+  hideBanner();
+}
+
+function adoptSavedScadOnError(scad, params) {
+  state.scadSaved = scad;
+  if (Array.isArray(params)) {
+    state.params = params;
+    state.values = valuesFromParams(params);
+    state.savedValues = cloneValues(state.values);
+    rebuildParamPanel();
+  }
+  updateDirtyUi();
+  updateActionButtons();
+}
+
+async function saveDesign() {
+  if (!state.design || state.readonly || state.busy) return;
+  state.busy = true;
+  updateActionButtons();
+  showLoading('Saving…');
+  emitStatus('saving', { design: state.design });
+  try {
+    const result = await api('save', {
+      design: state.design,
+      params: cloneValues(state.values)
+    });
+    applySaveSuccess(result);
+    setSourceStatus('Saved');
+    emitStatus('ready', {
+      design: state.design,
+      readonly: state.readonly,
+      metrics: result.metrics || null
+    });
+  } catch (err) {
+    const message = friendlyError(err);
+    showBanner(message);
+    emitStatus('error', { design: state.design, message });
+    const body = err.body && typeof err.body === 'object' ? err.body : {};
+    if (body.scad_saved && typeof state.design === 'string') {
+      // Backend saved the rewritten .scad before a render failure; sync source
+      // and parameter defaults without replacing the last valid 3D mesh.
+      try {
+        const info = await api('design-source', { name: state.design });
+        state.scadSaved = typeof info.scad === 'string' ? info.scad : state.scadSaved;
+        sourceEditor.value = state.scadSaved;
+        if (Array.isArray(info.params)) {
+          state.params = info.params;
+          state.values = valuesFromParams(info.params);
+          state.savedValues = cloneValues(state.values);
+          rebuildParamPanel();
+        }
+        updateDirtyUi();
+        updateActionButtons();
+      } catch (_sourceErr) {
+        // Keep the previous source/params if the refresh also fails.
+      }
+    }
+  } finally {
+    state.busy = false;
+    updateActionButtons();
+    hideLoading();
+  }
+}
+
+async function saveSource() {
+  if (!state.design || state.readonly || state.busy) return;
+  const scad = sourceEditor.value;
+  state.busy = true;
+  updateActionButtons();
+  showLoading('Rendering source…');
+  emitStatus('saving', { design: state.design });
+  try {
+    const result = await api('save-source', { design: state.design, scad });
+    applySaveSuccess(result);
+    setSourceStatus('Saved & rendered');
+    emitStatus('ready', {
+      design: state.design,
+      readonly: state.readonly,
+      metrics: result.metrics || null
+    });
+  } catch (err) {
+    const message = friendlyError(err);
+    showBanner(message);
+    setSourceStatus('Render failed');
+    emitStatus('error', { design: state.design, message });
+    const body = err.body && typeof err.body === 'object' ? err.body : {};
+    if (body.scad_saved) {
+      adoptSavedScadOnError(scad, body.params);
+    }
+  } finally {
+    state.busy = false;
+    updateActionButtons();
+    hideLoading();
+  }
+}
+
+function resetParams() {
+  if (!state.design) return;
+  const hadParamChanges = getChangedNames().length > 0;
+  state.values = cloneValues(state.savedValues);
+  rebuildParamPanel();
+  updateDirtyUi();
+  updateActionButtons();
+  hideBanner();
+  if (hadParamChanges) {
+    requestPreview(cloneValues(state.values));
+  }
+}
+
+function revertSource() {
+  sourceEditor.value = state.scadSaved;
+  setSourceStatus('');
+  updateDirtyUi();
+  updateActionButtons();
+  hideBanner();
+}
+
+async function copyExampleFromViewer() {
+  if (!state.design || state.busy) return;
+  state.busy = true;
+  updateActionButtons();
+  showLoading('Copying…');
+  try {
+    await api('copy-example', { name: state.design });
+    await loadDesign(state.design, { autoFrame: false });
+  } catch (err) {
+    showBanner(friendlyError(err));
+  } finally {
+    state.busy = false;
+    updateActionButtons();
+    hideLoading();
+  }
+}
+
+// ── Design loading ──────────────────────────────────────────────────────────
 
 async function loadDesign(name, { autoFrame = true } = {}) {
   if (!name) {
@@ -683,15 +1465,22 @@ async function loadDesign(name, { autoFrame = true } = {}) {
   }
   const switching = state.design !== name;
   state.design = name;
+  renderGeneration += 1;
+  queuedPreviewParams = null;
+  if (autoApplyTimer) {
+    window.clearTimeout(autoApplyTimer);
+    autoApplyTimer = 0;
+  }
   setDesignLabel();
   showLoading('Loading…');
   showBanner('');
+  setSourceStatus('');
   emitStatus('loading', { design: name });
   emptyHint.classList.remove('visible');
 
   const results = await Promise.allSettled([
     api('design-source', { name }),
-    api('model', { name })
+    api('model', { name, autoRender: true })
   ]);
   const sourceResult = results[0];
   const modelResult = results[1];
@@ -704,6 +1493,12 @@ async function loadDesign(name, { autoFrame = true } = {}) {
     state.readonly = false;
     state.scadSaved = '';
     sourceEditor.value = '';
+    state.params = [];
+    state.values = {};
+    state.savedValues = {};
+    rebuildParamPanel();
+    updateDirtyUi();
+    updateActionButtons();
     setDesignLabel();
   }
 
@@ -711,6 +1506,7 @@ async function loadDesign(name, { autoFrame = true } = {}) {
     const data = modelResult.value;
     state.readonly = Boolean(data.readonly);
     setDesignLabel();
+    updateActionButtons();
     try {
       loadModelGeometryFromBase64(data.stl_base64, {
         autoFrame: autoFrame || switching
@@ -728,7 +1524,7 @@ async function loadDesign(name, { autoFrame = true } = {}) {
     }
   } else {
     const err = modelResult.reason || {};
-    const message = err.message || 'No model is available for this design.';
+    const message = friendlyError(err);
     showBanner(message);
     updateMetrics(null);
     emitStatus('error', { design: name, message });
@@ -741,6 +1537,7 @@ async function loadDesign(name, { autoFrame = true } = {}) {
     }
   }
   hideLoading();
+  updateActionButtons();
 }
 
 function handleResponse(data) {
@@ -815,10 +1612,26 @@ btnMaterial.addEventListener('click', () => setMaterialMode(!useNormalMaterial))
 btnEdges.addEventListener('click', () => setEdgesVisible(!edgesVisible));
 tabModel.addEventListener('click', () => setTab('model'));
 tabSource.addEventListener('click', () => setTab('source'));
+btnParamsToggle.addEventListener('click', () => setParamPanelOpen(!state.paramPanelOpen));
+autoApplyToggle.addEventListener('change', () => {
+  state.autoApply = autoApplyToggle.checked;
+  if (state.autoApply && getChangedNames().length > 0) scheduleAutoApply();
+});
+btnApply.addEventListener('click', () => requestPreview(cloneValues(state.values)));
+btnSave.addEventListener('click', () => saveDesign());
+btnReset.addEventListener('click', () => resetParams());
+btnSourceSave.addEventListener('click', () => saveSource());
+btnSourceRevert.addEventListener('click', () => revertSource());
+btnSourceCopy.addEventListener('click', () => copyExampleFromViewer());
+sourceEditor.addEventListener('input', () => {
+  updateDirtyUi();
+  updateActionButtons();
+});
 
 refreshThemeColors();
 resize();
 animate();
+rebuildParamPanel();
 
 async function boot() {
   if (EMBEDDED) {

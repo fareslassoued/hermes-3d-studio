@@ -1,4 +1,4 @@
-"""Workspace design discovery, STL analysis, and model resolution.
+"""Workspace design discovery, STL analysis, OpenSCAD rendering, and saving.
 
 The module is deliberately dependency-free (standard library only) so it can be
 loaded both by ``dashboard/plugin_api.py`` and by unit tests without adding the
@@ -9,28 +9,65 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import importlib
+import importlib.util
 import math
 import os
 import re
+import secrets
 import shutil
+import signal
 import struct
-from datetime import datetime, timezone
+import subprocess
+import sys
+import tempfile
+import threading
+import time
 from email.utils import formatdate
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 MAX_JSON_MODEL_BYTES = 25 * 1024 * 1024
+MAX_SOURCE_BYTES = 512 * 1024
+DEFAULT_RENDER_TIMEOUT = 60.0
 
 DESIGN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+PARAM_KEY_RE = re.compile(r"^\$?[A-Za-z_][A-Za-z0-9_]*$")
+TOKEN_RE = re.compile(r"^[0-9a-f]{32}$")
 BUNDLED_EXAMPLES = ("test-cube",)
 
 _EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "examples"
+_HERE = Path(__file__).resolve().parent
 
 _NUM = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
 _VERTEX_RE = re.compile(
     rf"\bvertex\s+({_NUM})\s+({_NUM})\s+({_NUM})",
     re.IGNORECASE,
 )
+
+
+def _load_sibling(name: str):
+    if __package__:
+        return importlib.import_module(f"{__package__}.{name}")
+    module_name = f"hermes_bambu_lab_{name}"
+    existing = sys.modules.get(module_name)
+    if existing is not None:
+        return existing
+    path = _HERE / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load sibling module {name}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop(module_name, None)
+        raise
+    return module
+
+
+scad_parser = _load_sibling("scad_parser")
 
 
 class DesignStoreError(Exception):
@@ -42,6 +79,30 @@ class DesignStoreError(Exception):
         self.code = code
         self.message = message
         self.extra = extra
+
+
+class OpenScadNotFoundError(DesignStoreError):
+    def __init__(self, message: str = "OpenSCAD not found — set OPENSCAD_PATH.") -> None:
+        super().__init__(503, "openscad_not_found", message)
+
+
+class RenderTimeoutError(DesignStoreError):
+    def __init__(self, timeout: float) -> None:
+        super().__init__(
+            504,
+            "render_timeout",
+            f"OpenSCAD render timed out after {timeout:g}s.",
+        )
+
+
+class RenderFailedError(DesignStoreError):
+    def __init__(self, message: str, **extra: Any) -> None:
+        super().__init__(422, "render_failed", message, **extra)
+
+
+class InvalidParamsError(DesignStoreError):
+    def __init__(self, message: str) -> None:
+        super().__init__(400, "invalid_params", message)
 
 
 def workspace_root() -> Path:
@@ -177,7 +238,6 @@ def analyze_stl(data: bytes) -> Dict[str, Any]:
     if triangles is None:
         triangles = _parse_ascii_stl(raw)
     if triangles is None:
-        # Tolerate a binary STL with trailing bytes if the triangle table fits.
         if len(raw) >= 84:
             count = struct.unpack_from("<I", raw, 80)[0]
             if count > 0 and 84 + count * 50 <= len(raw):
@@ -245,6 +305,31 @@ def analyze_stl(data: bytes) -> Dict[str, Any]:
 
 
 # ── Design discovery and model resolution ─────────────────────────────────
+
+
+def _read_text_exact(path: Path) -> str:
+    with open(path, "r", encoding="utf-8", errors="replace", newline="") as handle:
+        return handle.read()
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def _find_scad_path(design_dir: Path, name: str, root: Path) -> Optional[Path]:
@@ -449,6 +534,19 @@ def _design_context(name: str) -> Dict[str, Any]:
     raise DesignStoreError(404, "design_not_found", f"Design '{name}' was not found.")
 
 
+def _require_writable_design(name: str) -> Dict[str, Any]:
+    ctx = _design_context(name)
+    if ctx["readonly"]:
+        raise DesignStoreError(
+            400,
+            "readonly_design",
+            "Bundled examples are read-only — copy the design into your workspace first.",
+        )
+    if ctx["scad_path"] is None or not ctx["scad_path"].is_file():
+        raise DesignStoreError(404, "no_source", f"No .scad source found for design '{name}'.")
+    return ctx
+
+
 def _etag_for_file(path: Path) -> str:
     stat = path.stat()
     if stat.st_size <= MAX_JSON_MODEL_BYTES:
@@ -459,12 +557,9 @@ def _etag_for_file(path: Path) -> str:
 
 def resolve_model(name: str, with_metrics: bool = True) -> Dict[str, Any]:
     ctx = _design_context(name)
-    if ctx["readonly"]:
-        model_path = ctx["model_path"]
-    else:
-        model_path = ctx["model_path"]
-        if model_path is not None:
-            _ensure_within(model_path, ctx["root"])
+    model_path = ctx["model_path"]
+    if model_path is not None and not ctx["readonly"]:
+        _ensure_within(model_path, ctx["root"])
     if model_path is None or not model_path.is_file():
         raise DesignStoreError(404, "no_model", f"No exported STL found for design '{name}'.")
     stat = model_path.stat()
@@ -524,8 +619,52 @@ def model_meta(name: str) -> Dict[str, Any]:
     }
 
 
-def model_json(name: str) -> Dict[str, Any]:
-    info = resolve_model(name, with_metrics=False)
+def _metrics_payload(metrics: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "metrics": metrics,
+        "bbox": metrics["bbox"],
+        "volume": metrics["volume"],
+        "triangles": metrics["triangles"],
+        "watertight": metrics["watertight"],
+    }
+
+
+def model_json(name: str, auto_render: bool = False) -> Dict[str, Any]:
+    try:
+        info = resolve_model(name, with_metrics=False)
+    except DesignStoreError as exc:
+        if exc.code != "no_model" or not auto_render:
+            raise
+        ctx = _design_context(name)
+        if ctx["scad_path"] is None or not ctx["scad_path"].is_file():
+            raise DesignStoreError(404, "no_model", f"No model or .scad source found for design '{name}'.")
+        preview = render_preview(name, {})
+        stl_bytes = base64.b64decode(preview["stl_base64"])
+        metrics = {
+            "bbox": preview["bbox"],
+            "volume": preview["volume"],
+            "triangles": preview["triangles"],
+            "watertight": preview["watertight"],
+        }
+        digest = hashlib.sha256(stl_bytes).hexdigest()[:32]
+        payload = {
+            "ok": True,
+            "name": name,
+            "filename": f"{name}.stl",
+            "readonly": ctx["readonly"],
+            "source": ctx["source"],
+            "etag": f'"{digest}"',
+            "mtime_ms": int(time.time() * 1000),
+            "size": len(stl_bytes),
+            "rendered": True,
+            "stl_url": preview["stl_url"],
+            "stl_base64": preview["stl_base64"],
+            "elapsed_ms": preview["elapsed_ms"],
+            "backend": preview["backend"],
+        }
+        payload.update(_metrics_payload(metrics))
+        return payload
+
     if info["size"] > MAX_JSON_MODEL_BYTES:
         raise DesignStoreError(
             413,
@@ -543,7 +682,7 @@ def model_json(name: str) -> Dict[str, Any]:
         metrics = analyze_stl(data)
     except ValueError:
         raise DesignStoreError(422, "invalid_stl", "The design's STL could not be parsed.")
-    return {
+    payload = {
         "ok": True,
         "name": name,
         "filename": info["filename"],
@@ -552,13 +691,10 @@ def model_json(name: str) -> Dict[str, Any]:
         "etag": info["etag"],
         "mtime_ms": info["mtime_ms"],
         "size": info["size"],
-        "metrics": metrics,
-        "bbox": metrics["bbox"],
-        "volume": metrics["volume"],
-        "triangles": metrics["triangles"],
-        "watertight": metrics["watertight"],
         "stl_base64": base64.b64encode(data).decode("ascii"),
     }
+    payload.update(_metrics_payload(metrics))
+    return payload
 
 
 def get_design_info(name: str) -> Dict[str, Any]:
@@ -566,7 +702,8 @@ def get_design_info(name: str) -> Dict[str, Any]:
     scad_path = ctx["scad_path"]
     if scad_path is None or not scad_path.is_file():
         raise DesignStoreError(404, "no_source", f"No .scad source found for design '{name}'.")
-    scad = scad_path.read_text(encoding="utf-8", errors="replace")
+    scad = _read_text_exact(scad_path)
+    parsed = scad_parser.parse_parameters(scad)
     meta = model_meta(name)
     return {
         "ok": True,
@@ -574,6 +711,431 @@ def get_design_info(name: str) -> Dict[str, Any]:
         "readonly": ctx["readonly"],
         "source": ctx["source"],
         "scad": scad,
+        "params": scad_parser.public_parameters(parsed),
         "has_model": meta["has_model"],
         "model_meta": meta,
     }
+
+
+# ── OpenSCAD runner ─────────────────────────────────────────────────────────
+
+
+def _render_timeout() -> float:
+    raw = os.environ.get("OPENSCAD_RENDER_TIMEOUT", "").strip()
+    if raw:
+        try:
+            value = float(raw)
+            if value > 0 and math.isfinite(value):
+                return value
+        except ValueError:
+            pass
+    return float(DEFAULT_RENDER_TIMEOUT)
+
+
+def _validate_param_overrides(params: Any) -> Dict[str, Any]:
+    if params is None:
+        return {}
+    if not isinstance(params, Mapping):
+        raise InvalidParamsError("params must be a JSON object.")
+    cleaned: Dict[str, Any] = {}
+    for key, value in params.items():
+        if not isinstance(key, str) or not PARAM_KEY_RE.fullmatch(key):
+            raise InvalidParamsError(f"Invalid parameter name: {key!r}")
+        if isinstance(value, bool):
+            cleaned[key] = value
+        elif isinstance(value, int):
+            cleaned[key] = value
+        elif isinstance(value, float):
+            if not math.isfinite(value):
+                raise InvalidParamsError(f"Parameter '{key}' must be finite.")
+            cleaned[key] = value
+        elif isinstance(value, str):
+            cleaned[key] = value
+        else:
+            raise InvalidParamsError(f"Unsupported value for parameter '{key}'.")
+    return cleaned
+
+
+def _serialize_openscad_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise InvalidParamsError("Numeric parameter values must be finite.")
+        return str(value)
+    if isinstance(value, str):
+        import json as _json
+
+        return _json.dumps(value, ensure_ascii=False)
+    raise InvalidParamsError("Unsupported parameter value.")
+
+
+_MANIFOLD_LOCK = threading.Lock()
+_MANIFOLD_CACHE: Dict[str, bool] = {}
+
+
+class OpenScadRunner:
+    """Safe OpenSCAD CLI adapter (shell=False, validated -D expressions)."""
+
+    def __init__(self, binary: Optional[str] = None, timeout: Optional[float] = None) -> None:
+        self._binary_arg = binary
+        self.timeout = float(timeout) if timeout is not None else _render_timeout()
+
+    def binary(self) -> Optional[str]:
+        if self._binary_arg is not None:
+            candidate = Path(self._binary_arg).expanduser()
+            if candidate.is_file() and os.access(str(candidate), os.X_OK):
+                return str(candidate)
+            return None
+        return resolve_openscad_binary()
+
+    def require_binary(self) -> str:
+        binary = self.binary()
+        if not binary:
+            raise OpenScadNotFoundError()
+        return binary
+
+    def supports_manifold(self, binary: Optional[str] = None) -> bool:
+        binary = binary or self.require_binary()
+        with _MANIFOLD_LOCK:
+            if binary in _MANIFOLD_CACHE:
+                return _MANIFOLD_CACHE[binary]
+        supported = False
+        try:
+            probe_timeout = max(0.2, min(5.0, self.timeout))
+            proc = subprocess.run(
+                [binary, "--help"],
+                capture_output=True,
+                text=True,
+                timeout=probe_timeout,
+                shell=False,
+            )
+            output = (proc.stdout or "") + "\n" + (proc.stderr or "")
+            supported = "manifold" in output.lower()
+        except Exception:
+            supported = False
+        with _MANIFOLD_LOCK:
+            _MANIFOLD_CACHE[binary] = supported
+        return supported
+
+    def render_file(
+        self,
+        scad_path: Path,
+        out_stl: Path,
+        params: Optional[Mapping[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        binary = self.require_binary()
+        validated = _validate_param_overrides(params)
+        scad_path = Path(scad_path)
+        out_stl = Path(out_stl)
+        if not scad_path.is_file():
+            raise DesignStoreError(404, "no_source", "The .scad source file was not found.")
+        out_stl.parent.mkdir(parents=True, exist_ok=True)
+        backend_manifold = self.supports_manifold(binary)
+        command: List[str] = [binary]
+        if backend_manifold:
+            command.append("--backend=Manifold")
+        command.extend(["-o", str(out_stl)])
+        for key, value in validated.items():
+            command.extend(["-D", f"{key}={_serialize_openscad_value(value)}"])
+        command.append(str(scad_path))
+
+        started = time.perf_counter()
+        popen_kwargs: Dict[str, Any] = {
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "text": True,
+            "shell": False,
+            "cwd": str(scad_path.parent),
+        }
+        if os.name == "posix":
+            popen_kwargs["start_new_session"] = True
+        else:
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        try:
+            proc = subprocess.Popen(command, **popen_kwargs)
+        except OSError as exc:
+            try:
+                out_stl.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise OpenScadNotFoundError(
+                f"Unable to start OpenSCAD: {exc.strerror or exc}"
+            )
+        try:
+            stdout_raw, stderr_raw = proc.communicate(timeout=self.timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                if os.name == "posix":
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                else:
+                    proc.kill()
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            try:
+                proc.communicate(timeout=2)
+            except Exception:
+                pass
+            try:
+                out_stl.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise RenderTimeoutError(self.timeout)
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+        stderr = (stderr_raw or "").strip()
+        stdout = (stdout_raw or "").strip()
+        ok_file = out_stl.is_file() and out_stl.stat().st_size > 0
+        if proc.returncode != 0 or not ok_file:
+            try:
+                out_stl.unlink(missing_ok=True)
+            except OSError:
+                pass
+            message = stderr or stdout or f"OpenSCAD exited with status {proc.returncode}."
+            if len(message) > 4000:
+                message = message[:4000].rstrip() + "…"
+            raise RenderFailedError(message)
+        return {
+            "elapsed_ms": elapsed_ms,
+            "backend": "manifold" if backend_manifold else "default",
+        }
+
+
+def get_runner() -> OpenScadRunner:
+    return OpenScadRunner()
+
+
+# ── Per-design locks and preview render storage ────────────────────────────
+
+_LOCKS_GUARD = threading.Lock()
+_DESIGN_LOCKS: Dict[Tuple[str, str], threading.Lock] = {}
+_MAX_PREVIEW_FILES = 32
+_MAX_PREVIEW_BYTES = 128 * 1024 * 1024
+_PREVIEW_LOCK = threading.Lock()
+
+
+def _design_lock(name: str, root: Path) -> threading.Lock:
+    key = (str(root), name)
+    with _LOCKS_GUARD:
+        lock = _DESIGN_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _DESIGN_LOCKS[key] = lock
+        return lock
+
+
+def _render_dir() -> Path:
+    directory = Path(tempfile.gettempdir()) / "hermes-bambu-lab-renders"
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+def _allocate_preview_path() -> Tuple[str, Path]:
+    directory = _render_dir()
+    while True:
+        token = secrets.token_hex(16)
+        path = directory / f"{token}.stl"
+        if not path.exists():
+            return token, path
+
+
+def _prune_previews(keep_token: Optional[str] = None) -> None:
+    directory = _render_dir()
+    with _PREVIEW_LOCK:
+        files = []
+        for entry in directory.iterdir():
+            if not entry.is_file() or entry.suffix.lower() != ".stl":
+                continue
+            try:
+                files.append((entry.stat().st_mtime_ns, entry))
+            except OSError:
+                continue
+        files.sort(key=lambda item: item[0])
+        sizes: Dict[str, int] = {}
+        total = 0
+        for _mtime, entry in files:
+            try:
+                size = entry.stat().st_size
+            except OSError:
+                size = 0
+            sizes[entry.name] = size
+            total += size
+        keep_name = f"{keep_token}.stl" if keep_token else None
+        removable = [(mtime, entry) for mtime, entry in files if entry.name != keep_name]
+        count = len(files)
+        while (count > _MAX_PREVIEW_FILES or total > _MAX_PREVIEW_BYTES) and removable:
+            _mtime, oldest = removable.pop(0)
+            size = sizes.get(oldest.name, 0)
+            try:
+                oldest.unlink()
+            except OSError:
+                pass
+            count -= 1
+            total -= size
+
+
+def read_preview(token: str) -> bytes:
+    if not isinstance(token, str) or not TOKEN_RE.fullmatch(token):
+        raise DesignStoreError(400, "invalid_token", "Invalid preview render token.")
+    path = _render_dir() / f"{token}.stl"
+    if not path.is_file():
+        raise DesignStoreError(404, "render_not_found", "Preview render not found or expired.")
+    try:
+        os.utime(path, None)
+    except OSError:
+        pass
+    return path.read_bytes()
+
+
+def _preview_payload(
+    token: str,
+    data: bytes,
+    metrics: Dict[str, Any],
+    render_info: Dict[str, Any],
+) -> Dict[str, Any]:
+    payload = {
+        "ok": True,
+        "stl_url": f"/api/plugins/bambu-lab/renders/{token}",
+        "stl_base64": base64.b64encode(data).decode("ascii"),
+        "elapsed_ms": render_info["elapsed_ms"],
+        "backend": render_info["backend"],
+        "token": token,
+    }
+    payload.update(_metrics_payload(metrics))
+    return payload
+
+
+# ── Preview render, save, and source save ──────────────────────────────────
+
+
+def render_preview(name: str, params: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    validate_design_name(name)
+    cleaned = _validate_param_overrides(params)
+    ctx = _design_context(name)
+    scad_path = ctx["scad_path"]
+    if scad_path is None or not scad_path.is_file():
+        raise DesignStoreError(404, "no_source", f"No .scad source found for design '{name}'.")
+    lock = _design_lock(name, ctx["root"])
+    with lock:
+        token, out_path = _allocate_preview_path()
+        try:
+            runner = get_runner()
+            render_info = runner.render_file(scad_path, out_path, cleaned)
+            try:
+                data = out_path.read_bytes()
+                metrics = analyze_stl(data)
+            except ValueError:
+                raise RenderFailedError("OpenSCAD produced an unreadable STL.")
+            _prune_previews(keep_token=token)
+            return _preview_payload(token, data, metrics, render_info)
+        except BaseException:
+            try:
+                out_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+
+
+def _save_response(
+    name: str,
+    source: str,
+    data: bytes,
+    metrics: Dict[str, Any],
+    render_info: Dict[str, Any],
+    meta: Dict[str, Any],
+) -> Dict[str, Any]:
+    params_public = scad_parser.public_parameters(scad_parser.parse_parameters(source))
+    payload = {
+        "ok": True,
+        "design": name,
+        "scad": source,
+        "params": params_public,
+        "stl_url": f"/api/plugins/bambu-lab/model/{name}",
+        "stl_base64": base64.b64encode(data).decode("ascii"),
+        "elapsed_ms": render_info["elapsed_ms"],
+        "backend": render_info["backend"],
+        "model_meta": meta,
+    }
+    payload.update(_metrics_payload(metrics))
+    return payload
+
+
+def _render_and_promote(
+    name: str,
+    ctx: Dict[str, Any],
+    runner: OpenScadRunner,
+) -> Tuple[bytes, Dict[str, Any], Dict[str, Any]]:
+    exports_dir = ctx["design_dir"] / "exports"
+    exports_dir.mkdir(parents=True, exist_ok=True)
+    tmp_stl = exports_dir / f".render-{secrets.token_hex(8)}.stl"
+    try:
+        render_info = runner.render_file(ctx["scad_path"], tmp_stl, {})
+        try:
+            data = tmp_stl.read_bytes()
+            metrics = analyze_stl(data)
+        except ValueError:
+            raise RenderFailedError("OpenSCAD produced an unreadable STL.")
+        os.replace(tmp_stl, exports_dir / f"{name}.stl")
+        return data, metrics, render_info
+    except BaseException:
+        try:
+            tmp_stl.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def save_design(name: str, params: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    validate_design_name(name)
+    ctx = _require_writable_design(name)
+    cleaned = _validate_param_overrides(params)
+    scad_path = ctx["scad_path"]
+    lock = _design_lock(name, ctx["root"])
+    with lock:
+        source = _read_text_exact(scad_path)
+        try:
+            updated_source, _changed = scad_parser.rewrite_parameters(source, cleaned)
+        except (ValueError, TypeError) as exc:
+            raise InvalidParamsError(str(exc))
+        _atomic_write_text(scad_path, updated_source)
+        public_params = scad_parser.public_parameters(scad_parser.parse_parameters(updated_source))
+        try:
+            data, metrics, render_info = _render_and_promote(name, ctx, get_runner())
+        except DesignStoreError as exc:
+            exc.extra.setdefault("scad_saved", True)
+            exc.extra.setdefault("params", public_params)
+            raise
+        meta = model_meta(name)
+        return _save_response(name, updated_source, data, metrics, render_info, meta)
+
+
+def save_source(name: str, scad: Any) -> Dict[str, Any]:
+    validate_design_name(name)
+    ctx = _require_writable_design(name)
+    if not isinstance(scad, str):
+        raise DesignStoreError(400, "invalid_source", "Source must be a UTF-8 string.")
+    if "\x00" in scad:
+        raise DesignStoreError(400, "invalid_source", "Source must not contain NUL bytes.")
+    try:
+        encoded = scad.encode("utf-8")
+    except UnicodeEncodeError:
+        raise DesignStoreError(400, "invalid_source", "Source must be valid UTF-8 text.")
+    if len(encoded) > MAX_SOURCE_BYTES:
+        raise DesignStoreError(413, "source_too_large", "Source exceeds the 512 KB limit.")
+    scad_path = ctx["scad_path"]
+    lock = _design_lock(name, ctx["root"])
+    with lock:
+        _atomic_write_text(scad_path, scad)
+        public_params = scad_parser.public_parameters(scad_parser.parse_parameters(scad))
+        try:
+            data, metrics, render_info = _render_and_promote(name, ctx, get_runner())
+        except DesignStoreError as exc:
+            exc.extra.setdefault("scad_saved", True)
+            exc.extra.setdefault("params", public_params)
+            raise
+        meta = model_meta(name)
+        return _save_response(name, scad, data, metrics, render_info, meta)

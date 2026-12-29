@@ -5,8 +5,11 @@ from __future__ import annotations
 import base64
 import importlib.util
 import os
+import shutil
 import struct
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -309,3 +312,236 @@ def test_symlink_escape_rejected(ds, workspace_env, tmp_path):
     with pytest.raises(ds.DesignStoreError) as excinfo:
         ds.resolve_model("good")
     assert excinfo.value.status == 400
+
+
+# ── M2: OpenSCAD runner, render, save, source ──────────────────────────────
+
+
+def write_fake_openscad(tmp_path: Path, mode: str) -> Path:
+    script = tmp_path / f"fake-openscad-{mode}.py"
+    source = f"""#!{sys.executable}
+import shutil
+import sys
+import time
+
+args = sys.argv[1:]
+if "--help" in args:
+    print("OpenSCAD fake --backend=Manifold supported")
+    sys.exit(0)
+out = None
+if "-o" in args:
+    index = args.index("-o")
+    if index + 1 < len(args):
+        out = args[index + 1]
+mode = {mode!r}
+if mode == "sleep":
+    time.sleep(5)
+    sys.exit(0)
+if mode == "fail":
+    sys.stderr.write("ERROR: syntax error near line 4\\n")
+    sys.exit(1)
+if mode == "ok":
+    shutil.copyfile({str(ROOT / 'examples' / 'test-cube.stl')!r}, out)
+    sys.exit(0)
+sys.exit(2)
+"""
+    script.write_text(source, encoding="utf-8")
+    script.chmod(0o755)
+    return script
+
+
+def test_missing_openscad_returns_503(ds, workspace_env, monkeypatch):
+    monkeypatch.setenv("OPENSCAD_PATH", str(workspace_env.parent / "no-such-openscad"))
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.render_preview("test-cube", {"width": 30})
+    assert excinfo.value.status == 503
+    assert excinfo.value.code == "openscad_not_found"
+    assert "OPENSCAD_PATH" in excinfo.value.message
+
+
+def test_render_preview_with_fake_cli_and_preview_route_token(ds, workspace_env, tmp_path, monkeypatch):
+    script = write_fake_openscad(tmp_path, "ok")
+    monkeypatch.setenv("OPENSCAD_PATH", str(script))
+    result = ds.render_preview("test-cube", {"width": 30})
+    assert result["ok"] is True
+    assert result["backend"] == "manifold"
+    assert result["triangles"] == 20
+    assert result["watertight"] is True
+    assert result["bbox"]["size"] == [20.0, 20.0, 15.0]
+    assert base64.b64decode(result["stl_base64"]) == (ROOT / "examples" / "test-cube.stl").read_bytes()
+    token = result["stl_url"].rsplit("/", 1)[-1]
+    assert len(token) == 32
+    assert ds.read_preview(token) == base64.b64decode(result["stl_base64"])
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.read_preview("../bad")
+    assert excinfo.value.status == 400
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.read_preview("0" * 32)
+    assert excinfo.value.status == 404
+
+
+def test_render_timeout_returns_504_and_releases_lock(ds, workspace_env, tmp_path, monkeypatch):
+    slow = write_fake_openscad(tmp_path, "sleep")
+    ok = write_fake_openscad(tmp_path, "ok")
+    monkeypatch.setenv("OPENSCAD_PATH", str(slow))
+    monkeypatch.setenv("OPENSCAD_RENDER_TIMEOUT", "0.25")
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.render_preview("test-cube", {})
+    assert excinfo.value.status == 504
+    assert excinfo.value.code == "render_timeout"
+
+    monkeypatch.setenv("OPENSCAD_PATH", str(ok))
+    result = ds.render_preview("test-cube", {})
+    assert result["ok"] is True
+
+
+def test_save_source_fake_syntax_error_preserves_previous_stl(ds, examples_workspace, tmp_path, monkeypatch):
+    design_dir = examples_workspace / "test-cube"
+    exports_stl = design_dir / "exports" / "test-cube.stl"
+    original_stl = exports_stl.read_bytes()
+    original_scad = (design_dir / "test-cube.scad").read_text(encoding="utf-8")
+
+    script = write_fake_openscad(tmp_path, "fail")
+    monkeypatch.setenv("OPENSCAD_PATH", str(script))
+    bad_source = original_scad.replace("width = 20;", "width = 99;") + "\ncube([; // broken\n"
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.save_source("test-cube", bad_source)
+    exc = excinfo.value
+    assert exc.status == 422
+    assert exc.code == "render_failed"
+    assert exc.extra.get("scad_saved") is True
+    assert "syntax error" in exc.message.lower()
+    assert isinstance(exc.extra.get("params"), list)
+    # The source was saved, but the previous valid export is untouched.
+    assert (design_dir / "test-cube.scad").read_text(encoding="utf-8") == bad_source
+    assert exports_stl.read_bytes() == original_stl
+
+
+def test_save_and_source_validation_and_readonly(ds, workspace_env):
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.save_design("test-cube", {"width": 10})
+    assert excinfo.value.status == 400
+    assert excinfo.value.code == "readonly_design"
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.save_source("test-cube", "cube(1);\n")
+    assert excinfo.value.status == 400
+    assert excinfo.value.code == "readonly_design"
+
+    write_design(workspace_env, "part", scad="width = 10;\ncube(width);\n")
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.save_source("part", "cube(1);\x00broken")
+    assert excinfo.value.status == 400
+    assert excinfo.value.code == "invalid_source"
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.save_source("part", "x" * (512 * 1024 + 1))
+    assert excinfo.value.status == 413
+    assert excinfo.value.code == "source_too_large"
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.render_preview("part", {"bad key": 1})
+    assert excinfo.value.status == 400
+    assert excinfo.value.code == "invalid_params"
+
+
+def test_per_design_lock_serializes_concurrent_renders(ds, workspace_env, monkeypatch):
+    class BlockingRunner:
+        def __init__(self):
+            self.guard = threading.Lock()
+            self.active = 0
+            self.max_active = 0
+            self.gate = threading.Event()
+            self.entered = threading.Event()
+
+        def render_file(self, scad_path, out_stl, params=None):
+            with self.guard:
+                self.active += 1
+                self.max_active = max(self.max_active, self.active)
+                self.entered.set()
+            self.gate.wait(3)
+            shutil.copyfile(ROOT / "examples" / "test-cube.stl", out_stl)
+            with self.guard:
+                self.active -= 1
+            return {"elapsed_ms": 1, "backend": "manifold"}
+
+    runner = BlockingRunner()
+    monkeypatch.setattr(ds, "get_runner", lambda: runner)
+    results = []
+    errors = []
+
+    def worker():
+        try:
+            results.append(ds.render_preview("test-cube", {"width": 21}))
+        except Exception as exc:  # pragma: no cover - surfaced in assertion
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    assert runner.entered.wait(2)
+    time.sleep(0.25)
+    assert runner.max_active == 1
+    runner.gate.set()
+    for thread in threads:
+        thread.join(5)
+        assert not thread.is_alive()
+    assert not errors
+    assert len(results) == 2
+    assert runner.max_active == 1
+
+
+def test_per_design_lock_released_after_error(ds, workspace_env, monkeypatch):
+    class FlakyRunner:
+        def __init__(self):
+            self.calls = 0
+
+        def render_file(self, scad_path, out_stl, params=None):
+            self.calls += 1
+            if self.calls == 1:
+                raise ds.RenderFailedError("boom")
+            shutil.copyfile(ROOT / "examples" / "test-cube.stl", out_stl)
+            return {"elapsed_ms": 1, "backend": "default"}
+
+    runner = FlakyRunner()
+    monkeypatch.setattr(ds, "get_runner", lambda: runner)
+    with pytest.raises(ds.DesignStoreError):
+        ds.render_preview("test-cube", {})
+    result = ds.render_preview("test-cube", {})
+    assert result["ok"] is True
+    assert runner.calls == 2
+
+
+def test_rewrite_preserves_crlf_and_save_live_local_openscad(ds, workspace_env, monkeypatch):
+    openscad = Path("/home/far3s/.local/bin/openscad")
+    if not openscad.is_file():
+        pytest.skip("local OpenSCAD CLI not available")
+    monkeypatch.setenv("OPENSCAD_PATH", str(openscad))
+    ds.copy_example("test-cube")
+    design_dir = workspace_env / "test-cube"
+    scad_path = design_dir / "test-cube.scad"
+    # Keep CRLF line endings through a rewrite.
+    scad_path.write_bytes(scad_path.read_bytes().replace(b"\n", b"\r\n"))
+    preview = ds.render_preview("test-cube", {"width": 35, "height": 25})
+    assert preview["ok"] is True
+    assert preview["bbox"]["size"] == pytest.approx([35.0, 20.0, 25.0], abs=1e-4)
+    # Preview is non-destructive.
+    assert b"width = 20;" in scad_path.read_bytes()
+    assert ds.resolve_model("test-cube")["metrics"]["bbox"]["size"] == pytest.approx(
+        [20.0, 20.0, 15.0], abs=1e-4
+    )
+
+    saved = ds.save_design("test-cube", {"width": 30, "height": 22})
+    assert saved["ok"] is True
+    assert saved["bbox"]["size"] == pytest.approx([30.0, 20.0, 22.0], abs=1e-4)
+    assert saved["watertight"] is True
+    scad_bytes = scad_path.read_bytes()
+    assert b"width = 30;" in scad_bytes
+    assert b"height = 22;" in scad_bytes
+    assert b"\r\n" in scad_bytes
+    assert b"/* [Dimensions] */" in scad_bytes
+    assert b"// @param min=5 max=100 step=1 unit=mm" in scad_bytes
+    assert saved["model_meta"]["has_model"] is True
+
+    saved_source = ds.save_source("test-cube", saved["scad"].replace("width = 30;", "width = 42;"))
+    assert saved_source["bbox"]["size"] == pytest.approx([42.0, 20.0, 22.0], abs=1e-4)
+    parsed = {p["name"]: p for p in saved_source["params"]}
+    assert parsed["width"]["value"] == 42
+    assert parsed["height"]["value"] == 22
