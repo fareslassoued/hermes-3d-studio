@@ -158,20 +158,20 @@ All error bodies use the clean JSON shape `{"ok": false, "error": "<code>", "mes
 
 ### 5.1 Windows Desktop half install
 
-Copy only the desktop half (`desktop/plugin.js`) into the per-user Desktop plugins folder. Hermes Desktop watches `%USERPROFILE%\.hermes\desktop-plugins\<id>\plugin.js` and hot-reloads on save.
+Copy only the desktop half (`desktop/plugin.js`) into the per-user Desktop plugins folder. On Windows, Hermes Desktop uses `%LOCALAPPDATA%\hermes\desktop-plugins\<id>\plugin.js` by default (falling back to legacy `%USERPROFILE%\.hermes` only if `%LOCALAPPDATA%\hermes` does not exist, or `$HERMES_HOME` when explicitly set) and hot-reloads on save.
 
 **PowerShell (from a Windows checkout of the repo):**
 
 ```powershell
-New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.hermes\desktop-plugins\bambu-lab" | Out-Null
-Copy-Item -Force .\desktop\plugin.js "$env:USERPROFILE\.hermes\desktop-plugins\bambu-lab\plugin.js"
-Get-Item "$env:USERPROFILE\.hermes\desktop-plugins\bambu-lab\plugin.js"
+New-Item -ItemType Directory -Force -Path "$env:LOCALAPPDATA\hermes\desktop-plugins\bambu-lab" | Out-Null
+Copy-Item -Force .\desktop\plugin.js "$env:LOCALAPPDATA\hermes\desktop-plugins\bambu-lab\plugin.js"
+Get-Item "$env:LOCALAPPDATA\hermes\desktop-plugins\bambu-lab\plugin.js"
 ```
 
 **Or from the Linux repo/VPS over `scp` to Windows:**
 
 ```sh
-scp desktop/plugin.js '<windows-user>@<windows-host>:C:/Users/<windows-user>/.hermes/desktop-plugins/bambu-lab/plugin.js'
+scp desktop/plugin.js '<windows-user>@<windows-host>:C:/Users/<windows-user>/AppData/Local/hermes/desktop-plugins/bambu-lab/plugin.js'
 ```
 
 Then in Hermes Desktop:
@@ -689,7 +689,7 @@ Clean teardown: `kill <uvicorn-pid>` (SIGTERM, exit 143) and `rm -rf /tmp/openco
 - [ ] `/home/far3s/.local/bin/hermes plugins validate .` → Validation passed.
 - [ ] `/home/far3s/.local/bin/hermes plugins doctor .` → OK.
 - [ ] On VPS installed copy (`~/.hermes/plugins/bambu-lab/`): `hermes plugins doctor ~/.hermes/plugins/bambu-lab`, `hermes plugins validate ~/.hermes/plugins/bambu-lab`, `hermes plugins enable bambu-lab`, `/reload mcp`, `hermes gateway restart`; confirm `OPENSCAD_PATH` + `OPENSCAD_MCP_WORKSPACE` in `~/.hermes/.env` and OpenSCAD Manifold available.
-- [ ] Copy `desktop/plugin.js` to Windows `%USERPROFILE%\.hermes\desktop-plugins\bambu-lab\plugin.js`; reload/enable in Desktop; run full §5.3 M0–M4 checklist including dark/light theme, narrow `< 640px`, backend-disabled fallback, `::model3d{design="test-cube"}`, Ask Hermes no-auto-send, pin notes persistence, auto-reload clean + dirty banner.
+- [ ] Copy `desktop/plugin.js` to Windows `%LOCALAPPDATA%\hermes\desktop-plugins\bambu-lab\plugin.js` (or `$HERMES_HOME\desktop-plugins\bambu-lab\plugin.js` if overridden); reload/enable in Desktop; run full §5.3 M0–M4 checklist including dark/light theme, narrow `< 640px`, backend-disabled fallback, `::model3d{design="test-cube"}`, Ask Hermes no-auto-send, pin notes persistence, auto-reload clean + dirty banner.
 - [ ] Confirm no secrets/tokens in repo or docs; vendored Three.js LICENSE/VERSION kept; README + SKILL + handoff accurate after any final fixes.
 - [ ] Capture Windows Desktop screenshots (pane, pin note + Ask Hermes, inline `::model3d` card) if required for the PR description; note they are not in this branch yet.
 - [ ] Final reviewer sign-off on the deviations in §4 (especially ADR-0001 data-URL transport, ADR-0002 no `plugin.yaml`, `three@0.169.0`, editable Source tab) and open questions in §7.

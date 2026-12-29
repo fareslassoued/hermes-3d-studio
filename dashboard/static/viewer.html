@@ -3,9 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
 <title>Bambu Lab 3D Viewer</title>
 <style>
   :root {
+    color-scheme: light dark;
     --viewer-text-primary: var(--ui-text-primary, var(--foreground, CanvasText));
     --viewer-text-secondary: var(--ui-text-secondary, var(--muted-foreground, GrayText));
     --viewer-accent: var(--ui-accent, var(--accent, Highlight));
@@ -21,10 +23,14 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: transparent;
+    background: var(--viewer-background);
     color: var(--viewer-text-primary);
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
     font-size: 12px;
+  }
+  option {
+    background: var(--viewer-card);
+    color: var(--viewer-text-primary);
   }
   button, select, input, textarea {
     font: inherit;
@@ -1035,13 +1041,18 @@ function refreshThemeColors() {
   const accent = themeColor('accent', 'gray');
   const stroke = themeColor('stroke', 'gray');
   const destructive = themeColor('destructive', 'gray');
+  const isLight =
+    root.dataset.mode === 'light' ||
+    (!root.dataset.mode && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
+  const lightSky = isLight ? themeColor('background', 'white') : themeColor('textPrimary', 'white');
+  const lightGround = isLight ? themeColor('stroke', 'gray') : themeColor('textSecondary', 'gray');
   cubeMaterial.color.set(accent);
   cubeEdges.material.color.set(stroke);
   standardMaterial.color.set(accent);
   edgeMaterial.color.set(stroke);
-  hemisphere.color.set(textPrimary);
-  hemisphere.groundColor.set(textSecondary);
-  directional.color.set(textPrimary);
+  hemisphere.color.set(lightSky);
+  hemisphere.groundColor.set(lightGround);
+  directional.color.set(lightSky);
   pinMaterial.color.set(accent);
   pinSelectedMaterial.color.set(destructive);
   rebuildGrid();
@@ -2239,9 +2250,9 @@ function handleHostMessage(data) {
   }
   if (data.type === 'theme') {
     applyThemeVars(data.vars);
-    if (typeof data.mode === 'string' && data.mode) {
-      root.dataset.mode = data.mode;
-    }
+    const mode = data.mode === 'light' ? 'light' : 'dark';
+    root.dataset.mode = mode;
+    root.style.colorScheme = mode;
     refreshThemeColors();
     return;
   }

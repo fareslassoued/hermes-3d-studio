@@ -107,7 +107,8 @@ Split setup overview (Windows Desktop + remote Linux VPS gateway):
    run `hermes plugins enable bambu-lab`, reload MCP (`/reload mcp`) and restart the
    gateway; set `OPENSCAD_PATH` and `OPENSCAD_MCP_WORKSPACE` in `~/.hermes/.env`.
 2. On Windows, copy `desktop/plugin.js` to
-   `%USERPROFILE%\.hermes\desktop-plugins\bambu-lab\plugin.js` and reload/enable the
+   `%LOCALAPPDATA%\hermes\desktop-plugins\bambu-lab\plugin.js` (or
+   `$HERMES_HOME\desktop-plugins\bambu-lab\plugin.js` if set) and reload/enable the
    `bambu-lab` desktop plugin in Hermes Desktop.
 3. Full commands, verification checklist, and known limitations: **`docs/handoff.md`**.
 

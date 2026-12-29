@@ -14,20 +14,20 @@ const POLL_INTERVAL_MS = 2000
 
 const $paneSelectedDesign = typeof sdk.atom === 'function' ? sdk.atom(null) : null
 
-const THEME_VARS = [
-  '--ui-text-primary',
-  '--ui-text-secondary',
-  '--ui-text-tertiary',
-  '--ui-accent',
-  '--ui-stroke-secondary',
-  '--card',
-  '--background',
-  '--destructive',
-  '--foreground',
-  '--muted-foreground',
-  '--accent',
-  '--border'
-]
+const THEME_TOKEN_MAP = {
+  '--ui-text-primary': 'var(--ui-text-primary, var(--dt-foreground, var(--foreground, CanvasText)))',
+  '--foreground': 'var(--ui-text-primary, var(--dt-foreground, var(--foreground, CanvasText)))',
+  '--ui-text-secondary': 'var(--ui-text-secondary, var(--dt-muted-foreground, var(--muted-foreground, GrayText)))',
+  '--muted-foreground': 'var(--ui-text-secondary, var(--dt-muted-foreground, var(--muted-foreground, GrayText)))',
+  '--ui-text-tertiary': 'var(--ui-text-tertiary, var(--dt-muted-foreground, var(--muted-foreground, GrayText)))',
+  '--ui-accent': 'var(--ui-accent, var(--dt-primary, var(--accent, Highlight)))',
+  '--accent': 'var(--ui-accent, var(--dt-primary, var(--accent, Highlight)))',
+  '--ui-stroke-secondary': 'var(--ui-stroke-secondary, var(--dt-border, var(--border, GrayText)))',
+  '--border': 'var(--ui-stroke-secondary, var(--dt-border, var(--border, GrayText)))',
+  '--background': 'var(--ui-editor-surface-background, var(--ui-bg-chrome, var(--dt-background, var(--background, Canvas))))',
+  '--card': 'var(--ui-bg-editor, var(--dt-card, var(--card, Canvas)))',
+  '--destructive': 'var(--dt-destructive, var(--ui-red, var(--destructive, Mark)))'
+}
 
 function setPaneSelectedDesign(name) {
   if ($paneSelectedDesign && typeof $paneSelectedDesign.set === 'function') {
@@ -57,12 +57,41 @@ function usePaneVisibility(paneId) {
   return null
 }
 
-function readThemeVars() {
-  const styles = getComputedStyle(document.documentElement)
+function readThemeVars(probeEl, themeColors) {
   const vars = {}
-  for (const name of THEME_VARS) {
-    const value = styles.getPropertyValue(name).trim()
-    if (value) vars[name] = value
+  if (probeEl && typeof getComputedStyle === 'function') {
+    for (const [name, expr] of Object.entries(THEME_TOKEN_MAP)) {
+      probeEl.style.color = ''
+      probeEl.style.color = expr
+      const resolved = getComputedStyle(probeEl).color.trim()
+      if (resolved) vars[name] = resolved
+    }
+    probeEl.style.color = ''
+    return vars
+  }
+  const c = themeColors && typeof themeColors === 'object' ? themeColors : null
+  if (c) {
+    if (c.foreground) {
+      vars['--ui-text-primary'] = c.foreground
+      vars['--foreground'] = c.foreground
+    }
+    if (c.mutedForeground) {
+      vars['--ui-text-secondary'] = c.mutedForeground
+      vars['--muted-foreground'] = c.mutedForeground
+      vars['--ui-text-tertiary'] = c.mutedForeground
+    }
+    const accent = c.primary || c.ring
+    if (accent) {
+      vars['--ui-accent'] = accent
+      vars['--accent'] = accent
+    }
+    if (c.border) {
+      vars['--ui-stroke-secondary'] = c.border
+      vars['--border'] = c.border
+    }
+    if (c.background) vars['--background'] = c.background
+    if (c.card) vars['--card'] = c.card
+    if (c.destructive) vars['--destructive'] = c.destructive
   }
   return vars
 }
@@ -272,7 +301,7 @@ function BackendUnavailable({ onRetry }) {
     className: 'flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm',
     style: {
       color: 'var(--ui-text-secondary, var(--muted-foreground, GrayText))',
-      background: 'var(--background, Canvas)'
+      background: 'var(--ui-bg-chrome, var(--dt-background, var(--background, Canvas)))'
     },
     children: [
       jsx('div', {
@@ -340,6 +369,7 @@ function ViewerBridge({
   onRefreshDesigns
 }) {
   const frameRef = useRef(null)
+  const probeRef = useRef(null)
   const readyRef = useRef(false)
   const onMessageRef = useRef(null)
   const designRef = useRef(design || null)
@@ -350,8 +380,9 @@ function ViewerBridge({
   const ownMutationCountRef = useRef(0)
   const lastReloadSignalRef = useRef(reloadSignal)
   const theme = useTheme()
-  const resolvedMode = theme?.resolvedMode || theme?.mode || 'dark'
+  const resolvedMode = theme?.renderedMode || theme?.resolvedMode || theme?.mode || 'dark'
   const themeName = theme?.themeName || ''
+  const themeColors = theme?.theme?.colors || null
   const [updateNotice, setUpdateNotice] = useState(false)
   const paneVisible = usePaneVisibility(`${PLUGIN_ID}:viewer`)
   const bundleQuery = useViewerBundle(ctx)
@@ -375,9 +406,9 @@ function ViewerBridge({
       source: 'bambu-host',
       type: 'theme',
       mode: resolvedMode,
-      vars: readThemeVars()
+      vars: readThemeVars(probeRef.current, themeColors)
     })
-  }, [postToFrame, resolvedMode])
+  }, [postToFrame, resolvedMode, themeColors])
 
   const postDesign = useCallback(
     name => {
@@ -599,7 +630,7 @@ function ViewerBridge({
 
   useEffect(() => {
     if (readyRef.current) postTheme()
-  }, [themeName, resolvedMode, postTheme])
+  }, [themeName, resolvedMode, themeColors, postTheme])
 
   useEffect(() => {
     designRef.current = design || null
@@ -696,8 +727,20 @@ function ViewerBridge({
 
   return jsxs('div', {
     className: 'flex h-full min-h-0 flex-col',
-    style: { minHeight: 0 },
+    style: { position: 'relative', minHeight: 0 },
     children: [
+      jsx('span', {
+        key: 'theme-probe',
+        ref: probeRef,
+        'aria-hidden': 'true',
+        style: {
+          position: 'absolute',
+          width: 0,
+          height: 0,
+          overflow: 'hidden',
+          pointerEvents: 'none'
+        }
+      }),
       notice,
       jsx('div', {
         key: 'frame',
@@ -846,7 +889,7 @@ function ViewerPane({ ctx }) {
 
   return jsxs('div', {
     className: 'flex h-full min-h-0 flex-col',
-    style: { background: 'var(--background, Canvas)', minHeight: 0 },
+    style: { background: 'var(--ui-bg-chrome, var(--dt-background, var(--background, Canvas)))', minHeight: 0 },
     children: [
       jsxs('div', {
         className: 'flex flex-wrap items-center gap-1.5 px-2 py-1.5',
@@ -868,7 +911,7 @@ function ViewerPane({ ctx }) {
               borderRadius: '6px',
               border: '1px solid var(--ui-stroke-secondary, var(--border, GrayText))',
               color: 'var(--ui-text-primary, var(--foreground, CanvasText))',
-              background: 'var(--card, Canvas)'
+              background: 'var(--ui-bg-editor, var(--dt-card, var(--card, Canvas)))'
             },
             children: designs.length
               ? designs.map(item =>
@@ -916,11 +959,11 @@ function ViewerPane({ ctx }) {
               ...badgeStyle,
               color:
                 viewerStatus.status === 'error'
-                  ? 'var(--destructive, Mark)'
+                  ? 'var(--dt-destructive, var(--ui-red, var(--destructive, Mark)))'
                   : 'var(--ui-text-secondary, var(--muted-foreground, GrayText))',
               borderColor:
                 viewerStatus.status === 'error'
-                  ? 'var(--destructive, Mark)'
+                  ? 'var(--dt-destructive, var(--ui-red, var(--destructive, Mark)))'
                   : 'var(--ui-stroke-secondary, var(--border, GrayText))'
             },
             title: statusLabel,
@@ -978,7 +1021,7 @@ function Model3dDirectiveCard({ ctx, attrs, sessionId }) {
     style: {
       height: '340px',
       borderColor: 'var(--ui-stroke-secondary, var(--border, GrayText))',
-      background: 'var(--background, Canvas)',
+      background: 'var(--ui-bg-chrome, var(--dt-background, var(--background, Canvas)))',
       color: 'var(--ui-text-primary, var(--foreground, CanvasText))'
     },
     children: [
