@@ -380,13 +380,27 @@ function useViewerBundle(ctx) {
   })
 }
 
-const VIEWER_PANE_ID = `${PLUGIN_ID}:viewer`
+const WORKSPACE_PANE_KEY = 'bambu-lab-3d'
+const WORKSPACE_PANE_ID = `plugin-workspace:${WORKSPACE_PANE_KEY}`
+const FALLBACK_PANE_ID = `${PLUGIN_ID}:viewer`
+const STORAGE_OPEN_KEY = 'paneOpen'
+const $paneOpen = typeof sdk.atom === 'function' ? sdk.atom(false) : null
+let activeWorkspaceCloser = null
+let disposingPlugin = false
 
-function isViewerPaneVisible() {
+function supportsOpenWorkspace() {
+  return Boolean(sdk.host && typeof sdk.host.openWorkspace === 'function')
+}
+
+function activePaneId() {
+  return supportsOpenWorkspace() ? WORKSPACE_PANE_ID : FALLBACK_PANE_ID
+}
+
+function isPaneVisible(paneId) {
   try {
     const visibilityAtom =
       sdk.host && typeof sdk.host.paneVisibility === 'function'
-        ? sdk.host.paneVisibility(VIEWER_PANE_ID)
+        ? sdk.host.paneVisibility(paneId)
         : null
     return Boolean(visibilityAtom && typeof visibilityAtom.get === 'function' && visibilityAtom.get())
   } catch (_err) {
@@ -394,32 +408,84 @@ function isViewerPaneVisible() {
   }
 }
 
-function reveal3DPane() {
+function isViewerPaneVisible() {
+  if (supportsOpenWorkspace()) {
+    return Boolean(activeWorkspaceCloser && isPaneVisible(WORKSPACE_PANE_ID))
+  }
+  return isPaneVisible(FALLBACK_PANE_ID)
+}
+
+function open3DPane(ctx) {
+  if (supportsOpenWorkspace()) {
+    const close = sdk.host.openWorkspace(WORKSPACE_PANE_KEY, {
+      title: '3D',
+      surface: 'tool-panel',
+      minWidth: '420px',
+      render: () => jsx(ViewerPane, { ctx, paneId: WORKSPACE_PANE_ID }),
+      onClose: () => {
+        activeWorkspaceCloser = null
+        if ($paneOpen && typeof $paneOpen.set === 'function') $paneOpen.set(false)
+        if (!disposingPlugin) {
+          try {
+            ctx.storage?.set?.(STORAGE_OPEN_KEY, false)
+          } catch (_err) {
+            // Storage is best-effort.
+          }
+        }
+      }
+    })
+    activeWorkspaceCloser = typeof close === 'function' ? close : null
+    if ($paneOpen && typeof $paneOpen.set === 'function') $paneOpen.set(true)
+    try {
+      ctx.storage?.set?.(STORAGE_OPEN_KEY, true)
+    } catch (_err) {
+      // Storage is best-effort.
+    }
+    return
+  }
   try {
     if (sdk.host && typeof sdk.host.undismissPane === 'function') {
-      sdk.host.undismissPane(VIEWER_PANE_ID)
+      sdk.host.undismissPane(FALLBACK_PANE_ID)
     }
     if (sdk.host && typeof sdk.host.revealPane === 'function') {
-      sdk.host.revealPane(VIEWER_PANE_ID)
+      sdk.host.revealPane(FALLBACK_PANE_ID)
     }
   } catch (_err) {
     // Feature-detected for older desktop builds.
   }
 }
 
+function close3DPane() {
+  if (typeof activeWorkspaceCloser === 'function') {
+    const close = activeWorkspaceCloser
+    activeWorkspaceCloser = null
+    close()
+  }
+}
+
 function toggle3DPane(ctx) {
-  if (isViewerPaneVisible()) {
+  if (supportsOpenWorkspace()) {
+    if (activeWorkspaceCloser && isPaneVisible(WORKSPACE_PANE_ID)) {
+      close3DPane()
+      return
+    }
+    open3DPane(ctx)
+    return
+  }
+  if (isPaneVisible(FALLBACK_PANE_ID)) {
     if (ctx && typeof ctx.runAction === 'function') {
       ctx.runAction('view.toggleRightSidebar')
     }
     return
   }
-  reveal3DPane()
+  open3DPane(ctx)
 }
 
 function Toggle3DStatusButton({ ctx }) {
-  const visible = usePaneVisibility(VIEWER_PANE_ID)
-  const active = Boolean(visible)
+  const visible = usePaneVisibility(activePaneId())
+  const openState =
+    typeof sdk.useValue === 'function' && $paneOpen ? sdk.useValue($paneOpen) : false
+  const active = supportsOpenWorkspace() ? Boolean(openState && visible) : Boolean(visible)
   return jsx('button', {
     type: 'button',
     onClick: () => toggle3DPane(ctx),
@@ -449,6 +515,7 @@ function Toggle3DStatusButton({ ctx }) {
 function ViewerBridge({
   ctx,
   design,
+  paneId = FALLBACK_PANE_ID,
   compact = false,
   respectPaneVisibility = false,
   sessionId = null,
@@ -473,7 +540,7 @@ function ViewerBridge({
   const themeName = theme?.themeName || ''
   const themeColors = theme?.theme?.colors || null
   const [updateNotice, setUpdateNotice] = useState(false)
-  const paneVisible = usePaneVisibility(`${PLUGIN_ID}:viewer`)
+  const paneVisible = usePaneVisibility(paneId)
   const bundleQuery = useViewerBundle(ctx)
 
   designRef.current = design || null
@@ -847,7 +914,7 @@ function ViewerBridge({
   })
 }
 
-function ViewerPane({ ctx }) {
+function ViewerPane({ ctx, paneId = FALLBACK_PANE_ID }) {
   const [selectedDesign, setSelectedDesign] = useState(null)
   const [copying, setCopying] = useState(false)
   const [reloadSignal, setReloadSignal] = useState(0)
@@ -1077,6 +1144,7 @@ function ViewerPane({ ctx }) {
         children: jsx(ViewerBridge, {
           ctx,
           design: selectedDesign,
+          paneId,
           compact: false,
           respectPaneVisibility: true,
           sessionId: null,
@@ -1097,7 +1165,7 @@ function Model3dDirectiveCard({ ctx, attrs, sessionId }) {
 
   const openInPane = () => {
     setPaneSelectedDesign(design)
-    reveal3DPane()
+    open3DPane(ctx)
   }
 
   return jsxs('div', {
@@ -1144,13 +1212,35 @@ export default {
   description:
     'Interactive OpenSCAD 3D model viewer and parameter controls inside Hermes Desktop.',
   register(ctx) {
-    ctx.register({
-      id: 'viewer',
-      area: PANES_AREA,
-      title: '3D',
-      data: { placement: 'right', width: '440px' },
-      render: () => jsx(ViewerPane, { ctx })
-    })
+    disposingPlugin = false
+    activeWorkspaceCloser = null
+    if (supportsOpenWorkspace()) {
+      const shouldOpen = (() => {
+        try {
+          return ctx.storage?.get?.(STORAGE_OPEN_KEY, true) !== false
+        } catch (_err) {
+          return true
+        }
+      })()
+      if (shouldOpen) {
+        ctx.setTimeout(() => {
+          if (!disposingPlugin) open3DPane(ctx)
+        }, 0)
+      }
+      ctx.onDispose(() => {
+        disposingPlugin = true
+        close3DPane()
+        if ($paneOpen && typeof $paneOpen.set === 'function') $paneOpen.set(false)
+      })
+    } else {
+      ctx.register({
+        id: 'viewer',
+        area: PANES_AREA,
+        title: '3D',
+        data: { placement: 'right', width: '440px' },
+        render: () => jsx(ViewerPane, { ctx, paneId: FALLBACK_PANE_ID })
+      })
+    }
     if (typeof sdk.TRANSCRIPT_DIRECTIVE_AREA === 'string') {
       ctx.register({
         id: 'model3d-directive',
