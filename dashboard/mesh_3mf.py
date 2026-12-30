@@ -1955,6 +1955,7 @@ def settle_bambu_3mf(
     bundle: Optional[Mapping[str, Any]] = None,
     overrides: Optional[Mapping[str, Any]] = None,
     cli_path: Optional[str] = None,
+    allow_profile_json: bool = True,
     bed_type: str = "Textured PEI Plate",
 ) -> Tuple[bytes, str]:
     """Settle a raw painted 3MF into a slicer-ready Bambu project archive."""
@@ -2004,6 +2005,8 @@ def settle_bambu_3mf(
         except Exception:
             config = None
     if config is None:
+        if not allow_profile_json:
+            return raw, "geometry_only"
         config = _synthesize_project_settings(
             machine_settings,
             process_settings,

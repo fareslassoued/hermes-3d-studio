@@ -472,6 +472,10 @@ def test_settle_fallback_geometry_only_returns_input(mesh):
     assert tier == "geometry_only"
     settled, tier = mesh.settle_bambu_3mf(raw, cli_path="/nonexistent")
     assert settled == raw and tier == "geometry_only"
+    settled, tier = mesh.settle_bambu_3mf(
+        raw, bundle=_bundle(), allow_profile_json=False
+    )
+    assert settled == raw and tier == "geometry_only"
 
 
 def test_settle_profile_json_tier_clamps_tower_expands_plates_and_repositions(mesh):

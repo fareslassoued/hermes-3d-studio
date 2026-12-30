@@ -1779,12 +1779,20 @@ def test_export_bambu_3mf_geometry_profile_settling_and_cap(
     profiles_root = tmp_path / "profiles"
     _write_export_profiles(profiles_root)
     monkeypatch.setenv("BAMBU_PROFILES_ROOT", str(profiles_root))
-    settled = ds.export_bambu_3mf("part", printer="a1", as_json=True)
+    import io as _io
+    import zipfile as _zipfile
+
+    default_no_cli = ds.export_bambu_3mf("part", printer="a1", as_json=True)
+    assert default_no_cli["settle_tier"] == "geometry_only"
+    default_zip = _zipfile.ZipFile(_io.BytesIO(base64.b64decode(default_no_cli["data_base64"])))
+    assert "Metadata/project_settings.config" not in default_zip.namelist()
+
+    settled = ds.export_bambu_3mf(
+        "part", printer="a1", allow_profile_json=True, as_json=True
+    )
     assert settled["settle_tier"] == "profile_json"
     assert settled["palette"][0]["color"] in ("#FF0000", "#0000FF")
     archive = ds.mesh_3mf  # keep namespace check local
-    import io as _io
-    import zipfile as _zipfile
 
     zipped = _zipfile.ZipFile(_io.BytesIO(base64.b64decode(settled["data_base64"])))
     config = json.loads(zipped.read("Metadata/project_settings.config"))
@@ -1908,11 +1916,24 @@ def test_export_bambu_3mf_single_spool_omits_paint_color_and_off_uses_default(
     monkeypatch.delenv("BAMBU_STUDIO_PATH", raising=False)
     monkeypatch.setenv("BAMBU_MODEL", "a1")
 
-    res = ds.export_bambu_3mf("twocolor", printer="off", single_spool=True, as_json=True)
-    assert res["settle_tier"] == "profile_json"
     import io as _io
     import zipfile as _zipfile
 
+    res_default = ds.export_bambu_3mf(
+        "twocolor", printer="off", single_spool=True, as_json=True
+    )
+    assert res_default["settle_tier"] == "geometry_only"
+    zf_default = _zipfile.ZipFile(_io.BytesIO(base64.b64decode(res_default["data_base64"])))
+    assert "paint_color=" not in zf_default.read("3D/Objects/object_1.model").decode("utf-8")
+
+    res = ds.export_bambu_3mf(
+        "twocolor",
+        printer="off",
+        single_spool=True,
+        allow_profile_json=True,
+        as_json=True,
+    )
+    assert res["settle_tier"] == "profile_json"
     zf = _zipfile.ZipFile(_io.BytesIO(base64.b64decode(res["data_base64"])))
     model_xml = zf.read("3D/Objects/object_1.model").decode("utf-8")
     assert "paint_color=" not in model_xml

@@ -2219,6 +2219,7 @@ def export_bambu_3mf(
     process: Optional[str] = None,
     filament: Optional[str] = None,
     single_spool: bool = False,
+    allow_profile_json: bool = False,
     params: Optional[Mapping[str, Any]] = None,
     as_json: bool = False,
 ) -> Any:
@@ -2341,10 +2342,12 @@ def export_bambu_3mf(
                         bed_size = (width, height)
                 except (TypeError, ValueError):
                     pass
+        cli_path = _bambu_studio_cli() if bundle is not None else None
+        will_settle = bool(bundle is not None and (cli_path or allow_profile_json))
         effective_monochrome = (
             monochrome
             or single_spool
-            or (bundle is not None and len(bundle.get("filaments") or []) <= 1)
+            or (will_settle and bundle is not None and len(bundle.get("filaments") or []) <= 1)
         )
         try:
             raw_3mf = mesh_3mf.build_bambu_3mf(
@@ -2357,12 +2360,12 @@ def export_bambu_3mf(
             )
         except ValueError as exc:
             raise DesignStoreError(422, "export_failed", str(exc))
-        cli_path = _bambu_studio_cli() if bundle is not None else None
         final_bytes, settle_tier = mesh_3mf.settle_bambu_3mf(
             raw_3mf,
             bundle=bundle,
             overrides=None,
             cli_path=cli_path,
+            allow_profile_json=allow_profile_json,
             bed_type="Textured PEI Plate",
         )
         if not as_json:

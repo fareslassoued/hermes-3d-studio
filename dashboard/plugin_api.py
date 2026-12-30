@@ -442,6 +442,7 @@ def _handle_export_3mf(
     process: Optional[str] = None,
     filament: Optional[str] = None,
     single_spool: bool = False,
+    allow_profile_json: bool = False,
     params: Optional[Dict[str, Any]] = None,
     fmt: Optional[str] = None,
 ) -> Response:
@@ -452,6 +453,7 @@ def _handle_export_3mf(
             process=process,
             filament=filament,
             single_spool=single_spool,
+            allow_profile_json=allow_profile_json,
             params=params,
             as_json=True,
         )
@@ -462,6 +464,7 @@ def _handle_export_3mf(
         process=process,
         filament=filament,
         single_spool=single_spool,
+        allow_profile_json=allow_profile_json,
         params=params,
         as_json=False,
     )
@@ -479,6 +482,7 @@ def get_export_3mf_route(
     process: Optional[str] = None,
     filament: Optional[str] = None,
     single_spool: bool = False,
+    settle: Optional[str] = None,
     params: Optional[str] = None,
     format: Optional[str] = None,
 ) -> Response:
@@ -498,6 +502,9 @@ def get_export_3mf_route(
             process=process,
             filament=filament,
             single_spool=single_spool,
+            allow_profile_json=(
+                isinstance(settle, str) and settle.strip().lower() == "profile_json"
+            ),
             params=parsed_params,
             fmt=format,
         )
@@ -524,6 +531,7 @@ def post_export_3mf_route(name: str, payload: Any = Body(default=None)) -> Respo
         process = body.get("process") if isinstance(body.get("process"), str) else None
         filament = body.get("filament") if isinstance(body.get("filament"), str) else None
         fmt = body.get("format") if isinstance(body.get("format"), str) else None
+        settle = body.get("settle") if isinstance(body.get("settle"), str) else None
         single_spool = bool(body.get("single_spool", False))
         return _handle_export_3mf(
             name,
@@ -531,6 +539,9 @@ def post_export_3mf_route(name: str, payload: Any = Body(default=None)) -> Respo
             process=process,
             filament=filament,
             single_spool=single_spool,
+            allow_profile_json=(
+                isinstance(settle, str) and settle.strip().lower() == "profile_json"
+            ),
             params=raw_params,
             fmt=fmt,
         )
