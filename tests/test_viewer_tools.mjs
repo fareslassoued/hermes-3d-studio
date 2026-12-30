@@ -11,7 +11,16 @@ import {
   computeMeasurement,
   sectionPlaneBounds,
   sectionPlaneEquation,
-  formatSlicePrintBlock
+  formatSlicePrintBlock,
+  isHexColor,
+  normalizeHexColor,
+  normalizeParamOptions,
+  filterNotesForAsk,
+  formatAskHermesBlock,
+  presetValuesDiff,
+  formatDiagnostics,
+  suggestImportDesignName,
+  createRenderCoalescer
 } from '../dashboard/static/viewer-tools.js'
 
 const bbox = (min, max) => ({
@@ -19,6 +28,8 @@ const bbox = (min, max) => ({
   max,
   size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]]
 })
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 test('PRINTER_PROFILES exposes the locked profiles', () => {
   assert.deepEqual(Object.keys(PRINTER_PROFILES), ['a1-mini', 'a1-p1s-x1c', 'h2d', 'off'])
@@ -308,4 +319,364 @@ test('formatSlicePrintBlock derives fit from bbox when no fit payload is given',
   })
   assert.match(block, /printer: H2D · bed 350 × 320 × 325 mm/)
   assert.match(block, /bed fit: Fits H2D \(350×320\)/)
+})
+
+test('isHexColor validates six-digit hex strings and normalizeHexColor uppercases', () => {
+  assert.equal(isHexColor('#a1b2c3'), true)
+  assert.equal(isHexColor('  #ABCDEF  '), true)
+  assert.equal(isHexColor('#abc'), false)
+  assert.equal(isHexColor('a1b2c3'), false)
+  assert.equal(isHexColor('#a1b2c'), false)
+  assert.equal(isHexColor('#a1b2g3'), false)
+  assert.equal(isHexColor(''), false)
+  assert.equal(isHexColor(null), false)
+  assert.equal(isHexColor(123), false)
+
+  assert.equal(normalizeHexColor(' #a1b2c3 '), '#A1B2C3')
+  assert.equal(normalizeHexColor('#00ffaa'), '#00FFAA')
+  assert.equal(normalizeHexColor('#abc'), null)
+  assert.equal(normalizeHexColor('blue'), null)
+  assert.equal(normalizeHexColor(null), null)
+  assert.equal(normalizeHexColor(42), null)
+})
+
+test('normalizeParamOptions normalizes strings and Customizer option objects', () => {
+  const options = [
+    'Low',
+    { name: 'Medium', value: 'med' },
+    { name: 'High', value: 3 },
+    null,
+    undefined,
+    { value: 'raw-only' }
+  ]
+  assert.deepEqual(normalizeParamOptions(options), [
+    { label: 'Low', value: 'Low' },
+    { label: 'Medium', value: 'med' },
+    { label: 'High', value: 3 },
+    { label: 'raw-only', value: 'raw-only' }
+  ])
+  assert.deepEqual(normalizeParamOptions(null), [])
+  assert.deepEqual(normalizeParamOptions('nope'), [])
+  assert.deepEqual(normalizeParamOptions([]), [])
+})
+
+test('filterNotesForAsk returns open notes by default and selected notes when requested', () => {
+  const notes = [
+    { id: 'a', point: [0, 0, 0], text: 'open one' },
+    { id: 'b', point: [1, 1, 1], text: 'done one', done: true },
+    { id: 'c', point: [2, 2, 2], text: 'open two' }
+  ]
+  assert.deepEqual(
+    filterNotesForAsk(notes, []).map(note => note.id),
+    ['a', 'c']
+  )
+  assert.deepEqual(
+    filterNotesForAsk(notes, ['b']).map(note => note.id),
+    ['b']
+  )
+  assert.deepEqual(
+    filterNotesForAsk(notes, ['a', 'c']).map(note => note.id),
+    ['a', 'c']
+  )
+  assert.deepEqual(
+    filterNotesForAsk(notes, new Set(['b'])).map(note => note.id),
+    ['b']
+  )
+  assert.deepEqual(
+    filterNotesForAsk(notes, 'b').map(note => note.id),
+    ['b']
+  )
+  assert.deepEqual(filterNotesForAsk(null, []), [])
+})
+
+test('formatAskHermesBlock formats design, changed params, and filtered notes', () => {
+  const block = formatAskHermesBlock({
+    design: 'bracket',
+    changed: [
+      { name: 'width', value: 30, saved: 20 },
+      { name: 'label', value: 'foo', saved: 'bar' }
+    ],
+    notes: [
+      { id: 'n1', point: [1, 2, 3], text: 'fix  wall\nheight' },
+      { id: 'n2', point: [4, 5, 6], text: 'done note', done: true }
+    ],
+    selectedNoteIds: []
+  })
+  assert.equal(
+    block,
+    [
+      '[3D model tweak request]',
+      'design: bracket · params: width=30 (was 20), label="foo" (was "bar")',
+      'note (1.0, 2.0, 3.0) — fix wall height'
+    ].join('\n')
+  )
+
+  const selectedDone = formatAskHermesBlock({
+    design: 'bracket',
+    changed: [],
+    notes: [
+      { id: 'n1', point: [1, 2, 3], text: 'open note' },
+      { id: 'n2', point: [4, 5, 6], text: 'done note', done: true }
+    ],
+    selectedNoteIds: ['n2']
+  })
+  assert.equal(
+    selectedDone,
+    [
+      '[3D model tweak request]',
+      'design: bracket',
+      'note (4.0, 5.0, 6.0) — done note'
+    ].join('\n')
+  )
+
+  const fallback = formatAskHermesBlock({})
+  assert.equal(fallback, '[3D model tweak request]\ndesign: unknown')
+
+  const fromParams = formatAskHermesBlock({
+    design: 'cup',
+    params: { changed: [{ name: 'r', value: '5', saved: 4 }] },
+    note: { point: [0, 0, 0], text: 'single note' }
+  })
+  assert.equal(
+    fromParams,
+    [
+      '[3D model tweak request]',
+      'design: cup · params: r="5" (was 4)',
+      'note (0.0, 0.0, 0.0) — single note'
+    ].join('\n')
+  )
+})
+
+test('presetValuesDiff merges and coerces preset values over saved defaults', () => {
+  const saved = {
+    width: 20,
+    enabled: false,
+    label: 'cube',
+    color: '#ff0000',
+    scale: 1.5
+  }
+  const preset = {
+    width: '35',
+    enabled: 'true',
+    label: 123,
+    color: '#00ffaa',
+    scale: 'nope',
+    extra: 'kept'
+  }
+  assert.deepEqual(presetValuesDiff(preset, saved), {
+    width: 35,
+    enabled: true,
+    label: '123',
+    color: '#00FFAA',
+    scale: 1.5,
+    extra: 'kept'
+  })
+  assert.deepEqual(
+    presetValuesDiff({ flag: 1, count: '7' }, [
+      { name: 'flag', value: false },
+      { name: 'count', value: 2 }
+    ]),
+    { flag: true, count: 7 }
+  )
+  assert.deepEqual(presetValuesDiff(null, null), {})
+  assert.deepEqual(
+    presetValuesDiff({ color: 'not-a-color' }, { color: '#112233' }),
+    { color: '#112233' }
+  )
+})
+
+test('formatDiagnostics trims, deduplicates, and counts warnings and echoes', () => {
+  const diag = formatDiagnostics(
+    ['  warn one ', 'warn one', '', null, 'warn two'],
+    ['echo a', ' echo a ', 'echo b']
+  )
+  assert.deepEqual(diag, {
+    warnings: ['warn one', 'warn two'],
+    echoes: ['echo a', 'echo b'],
+    totalCount: 4,
+    hasWarnings: true
+  })
+  const empty = formatDiagnostics(['', '   '], [])
+  assert.deepEqual(empty, {
+    warnings: [],
+    echoes: [],
+    totalCount: 0,
+    hasWarnings: false
+  })
+  assert.deepEqual(formatDiagnostics('line one\nline two', null), {
+    warnings: ['line one', 'line two'],
+    echoes: [],
+    totalCount: 2,
+    hasWarnings: true
+  })
+})
+
+test('suggestImportDesignName produces valid design slugs', () => {
+  assert.equal(suggestImportDesignName('My Part (v2).STL'), 'my-part-v2')
+  assert.equal(suggestImportDesignName('C:\\models\\Widget.STL'), 'widget')
+  assert.equal(suggestImportDesignName('/tmp/Bracket v1.3mf'), 'bracket-v1')
+  assert.equal(suggestImportDesignName('###.stl'), 'imported-model')
+  assert.equal(suggestImportDesignName(''), 'imported-model')
+  assert.equal(suggestImportDesignName(null), 'imported-model')
+  const longName = `${'A'.repeat(120)}.stl`
+  const longSlug = suggestImportDesignName(longName)
+  assert.ok(longSlug.length <= 64)
+  assert.match(longSlug, /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)
+  assert.match(suggestImportDesignName('My Part (v2).STL'), /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)
+})
+
+test('createRenderCoalescer debounces and runs only the latest payload', async () => {
+  const calls = []
+  const results = []
+  const errors = []
+  const superseded = []
+  const coalescer = createRenderCoalescer({
+    debounceMs: 15,
+    execute: async payload => {
+      calls.push(payload)
+      return { ok: true, payload }
+    },
+    onResult: (result, payload) => results.push({ result, payload }),
+    onError: err => errors.push(err),
+    onSuperseded: info => superseded.push(info)
+  })
+  coalescer.schedule({ n: 1 })
+  coalescer.schedule({ n: 2 })
+  coalescer.schedule({ n: 3 })
+  assert.equal(coalescer.isPending(), true)
+  await sleep(35)
+  assert.deepEqual(calls, [{ n: 3 }])
+  assert.deepEqual(results, [{ result: { ok: true, payload: { n: 3 } }, payload: { n: 3 } }])
+  assert.equal(errors.length, 0)
+  assert.equal(superseded.length, 0)
+  assert.equal(coalescer.isPending(), false)
+})
+
+test('createRenderCoalescer runs in-flight latest-wins with one trailing request', async () => {
+  const gates = []
+  const results = []
+  const errors = []
+  const superseded = []
+  const coalescer = createRenderCoalescer({
+    debounceMs: 1000,
+    execute: payload =>
+      new Promise(resolve => {
+        gates.push({ payload, resolve })
+      }),
+    onResult: (result, payload) => results.push({ result, payload }),
+    onError: err => errors.push(err),
+    onSuperseded: info => superseded.push(info)
+  })
+  const first = coalescer.runNow({ n: 1 })
+  assert.equal(gates.length, 1)
+  const second = coalescer.runNow({ n: 2 })
+  const third = coalescer.runNow({ n: 3 })
+  assert.equal(gates.length, 1)
+  assert.equal(coalescer.isPending(), true)
+
+  gates[0].resolve({ stale: true })
+  await sleep(0)
+  assert.equal(gates.length, 2)
+  assert.deepEqual(gates[1].payload, { n: 3 })
+  assert.equal(superseded.length, 1)
+  assert.equal(superseded[0].reason, 'stale')
+  assert.equal(superseded[0].payload.n, 1)
+
+  gates[1].resolve({ fresh: true })
+  const [firstValue, secondValue, thirdValue] = await Promise.all([first, second, third])
+  assert.equal(firstValue, null)
+  assert.equal(secondValue, null)
+  assert.deepEqual(thirdValue, { fresh: true })
+  assert.deepEqual(results, [{ result: { fresh: true }, payload: { n: 3 } }])
+  assert.equal(errors.length, 0)
+  assert.equal(coalescer.isPending(), false)
+})
+
+test('createRenderCoalescer silently treats superseded render errors and results', async () => {
+  const errors = []
+  const superseded = []
+  const resultCallbacks = []
+  const errorCoalescer = createRenderCoalescer({
+    debounceMs: 1,
+    execute: async () => {
+      const err = new Error('superseded')
+      err.status = 409
+      err.code = 'render_superseded'
+      throw err
+    },
+    onResult: result => resultCallbacks.push(result),
+    onError: err => errors.push(err),
+    onSuperseded: info => superseded.push(info)
+  })
+  const value = await errorCoalescer.runNow({ n: 1 })
+  assert.equal(value, null)
+  assert.equal(errors.length, 0)
+  assert.equal(resultCallbacks.length, 0)
+  assert.equal(superseded.length, 1)
+  assert.equal(superseded[0].reason, 'superseded')
+  assert.equal(superseded[0].error.code, 'render_superseded')
+
+  const resultSuperseded = []
+  const resultCoalescer = createRenderCoalescer({
+    debounceMs: 1,
+    execute: async () => ({ ok: false, error: 'render_superseded' }),
+    onError: err => errors.push(err),
+    onSuperseded: info => resultSuperseded.push(info),
+    onResult: result => resultCallbacks.push(result)
+  })
+  await resultCoalescer.runNow({ n: 2 })
+  assert.equal(errors.length, 0)
+  assert.equal(resultCallbacks.length, 0)
+  assert.equal(resultSuperseded.length, 1)
+  assert.equal(resultSuperseded[0].reason, 'superseded')
+})
+
+test('createRenderCoalescer reports ordinary failures and supports cancel', async () => {
+  const errors = []
+  const superseded = []
+  const coalescer = createRenderCoalescer({
+    debounceMs: 1,
+    execute: async () => {
+      throw new Error('boom')
+    },
+    onError: err => errors.push(err.message),
+    onSuperseded: info => superseded.push(info)
+  })
+  const value = await coalescer.runNow({ n: 1 })
+  assert.equal(value, null)
+  assert.deepEqual(errors, ['boom'])
+  assert.equal(superseded.length, 0)
+
+  let calls = 0
+  const scheduled = createRenderCoalescer({
+    debounceMs: 15,
+    execute: async payload => {
+      calls += 1
+      return payload
+    }
+  })
+  const pending = scheduled.schedule({ n: 1 })
+  assert.equal(scheduled.isPending(), true)
+  scheduled.cancel()
+  assert.equal(scheduled.isPending(), false)
+  assert.equal(await pending, null)
+  await sleep(30)
+  assert.equal(calls, 0)
+})
+
+test('createRenderCoalescer runNow cancels a pending debounce timer', async () => {
+  const calls = []
+  const coalescer = createRenderCoalescer({
+    debounceMs: 30,
+    execute: async payload => {
+      calls.push(payload)
+      return payload
+    }
+  })
+  coalescer.schedule({ n: 1 })
+  const value = await coalescer.runNow({ n: 2 })
+  assert.deepEqual(value, { n: 2 })
+  await sleep(45)
+  assert.deepEqual(calls, [{ n: 2 }])
+  assert.equal(coalescer.isPending(), false)
 })
