@@ -58,11 +58,12 @@ Powered by vendored `three@0.169.0` (MIT, zero network requests) inside an opaqu
 
 - **Theme-synced viewport & neutral studio lighting** — live post-paint `MutationObserver` syncs dark and light Hermes Desktop skins without lag, with bright neutral studio lighting and CAD edge overlays.
 - **Bambu Build Plate presets & fit check** — `A1 mini (180)`, `A1 / P1S / X1C (256)`, `H2D (350×320)`, and `Off`, defaulting from gateway `BAMBU_MODEL` (`default_printer` in `GET /designs`). Draws the bed outline aligned for centered or first-quadrant models and flags overflow axes or `Z < 0` in the HUD.
-- **Live parametric sidebar & Source editor** — parses top-level `.scad` literals, `$fn`, `// @param`, and Customizer `[min:step:max]` / `[opt1, opt2]` / `/* [Section] */` hints; debounced 400 ms **Auto-apply** previews non-destructively, **Save to .scad** rewrites only matched literals losslessly, and the **Source** tab saves/re-renders raw `.scad` (HTTP 422 syntax errors preserve the last valid STL).
+- **Multi-color 3MF preview & Bambu `.3mf` export** — renders OpenSCAD `color()` sub-meshes (up to 9 filaments) from a single Manifold 3MF render while deriving binary `exports/<design>.stl` in pure Python (smart monochrome keeps uncolored `#F9D72C` parts on `--viewer-accent`). Supports `3d:plates`/`pi:plates` (multi-plate up to 16 plates) and `3d:solid`/`pi:solid` (100% zig-zag solid-infill regions).
+- **Live parametric sidebar, Presets & Source editor** — merges native `openscad --export-format param` metadata (including `#RRGGBB` color pickers and Customizer ranges/options/sections) with lossless `Save to .scad` rewriting; adds per-parameter **Reset**, OpenSCAD-compatible `<design>.json` **Presets** (`parameterSets`, preview-first), collapsible **Warnings & Echo** console, and debounced 400 ms **Auto-apply** with superseded-preview cancellation (`killpg` → HTTP 409 `render_superseded`).
 - **2-point Caliper Measurement** — click two surface points to inspect `distance · ΔX · ΔY · ΔZ` in mm (mutually exclusive with **Pin** mode; `Shift+Click` always pins notes).
-- **Quick camera presets & Section Plane** — `View ▾` popover (`Fit`, `Iso`, `Top`, `Front`, `Side`, `Material`, `Build plate`) and interactive `Z / X / Y` clipping slider with mm readout, `Flip`, `Reset`, and a translucent cut-plane guide.
-- **Model-space Pin Notes & `Ask Hermes`** — persisted in `<workspace>/<design>/notes.json` across re-renders. **Ask Hermes** inserts a `[3D model tweak request]` block (design, changed params, selected/all notes with coordinates) into the chat composer — never auto-sends.
-- **`Slice & Print` & `Export ▾`** — **Slice & Print** inserts a `[Slice & print request]` block with dimensions, volume, watertight check, bed fit, and warnings for unsaved tweaks, open meshes, overflow, or `Z < 0`. **Export ▾** offers **Download STL** (displayed saved, preview, or version STL) and **Snapshot PNG** (composited over the viewer background).
+- **Quick camera presets, Section Plane & `Preview above` layout** — `View ▾` popover (`Fit`, `Iso`, `Top`, `Front`, `Side`, `Material`, `Build plate`), interactive `Z / X / Y` clipping slider across every sub-mesh, and persisted **Preview above** / **Side by side** layout toggle for narrow panels.
+- **Model-space Pin Notes & `Ask Hermes`** — persisted in `<workspace>/<design>/notes.json` across re-renders with **Done / Reopen** toggling (`PATCH /notes/{name}/{note_id}`). Done pins render muted and are excluded from **Ask Hermes** (`[3D model tweak request]`) unless explicitly selected — never auto-sends.
+- **`Slice & Print`, `Import…` & `Export ▾`** — **Slice & Print** inserts a `[Slice & print request]` block with bed fit and warnings; **Import…** wraps uploaded `.stl`/`.3mf` files (≤ 25 MiB) into a new parametric Design (`scale_percent`, `turn`, `on_side`, `model_color`); **Export ▾** offers **Download STL**, **Download Bambu `.3mf`** (two-tier settling with single-spool default or AMS matching), and **Snapshot PNG**.
 - **Design Version History** — collapsible **History (N)** sidebar list for designs with `versions/*.scad` (compatible with `openscad-mcp-v2`). Preview older snapshots read-only (keeping Pin Notes writable while locking edits/Apply), return with **Back to current**, or click **Restore** (auto-snapshots the current `.scad` first).
 - **Inline transcript cards** — emitting `::model3d{design="<name>"}` renders a compact interactive 3D card directly in chat with **Open in 3D pane**. *(Desktop-only: Hermes Mobile does not execute `desktop/plugin.js` plugins and shows the directive as plain text.)*
 
@@ -112,6 +113,7 @@ BAMBU_ACCESS_CODE=<8-char LAN access code>
 BAMBU_MODEL=a1
 # optional
 BAMBU_STUDIO_PATH=<path to Bambu Studio / bambu-studio executable>
+BAMBU_PROFILES_ROOT=<path to profiles/BBL directory for server-side .3mf settling>
 OPENSCAD_PATH=<path to openscad binary>
 OPENSCAD_MCP_PRINTERS=a1
 OPENSCAD_MCP_WORKSPACE=/path/to/designs
@@ -144,15 +146,22 @@ hermes-3d-studio/
 ├── mcp.json                     # bambu + openscad stdio MCP definitions (env vars only)
 ├── CONTEXT.md                   # Domain glossary
 ├── skills/3d-printing/          # Workflow skill + references/{setup,slicing,mcp-tools}.md
-├── dashboard/                   # Gateway Half (FastAPI router + OpenSCAD CLI adapter)
+├── dashboard/                   # Gateway Half (FastAPI router + OpenSCAD/3MF/profile modules)
 │   ├── manifest.json            # {"name":"3d-studio","api":"plugin_api.py"}
+│   ├── _loader.py               # Shared standalone/package sibling importer
 │   ├── plugin_api.py            # /api/plugins/3d-studio/* routes + offline bundle builder
-│   ├── design_store.py          # Workspace, STL metrics, renders, save, notes, versions
-│   ├── scad_parser.py           # Top-level parameter parser + lossless rewriter
+│   ├── design_store.py          # Workspace, commits, notes, presets, versions, import, export
+│   ├── mesh_3mf.py              # Pure-bytes STL/3MF analysis, paint_color, plates, settler
+│   ├── bambu_profiles.py        # Cross-OS profile roots, inherits flattener, spool matcher
+│   ├── openscad_engine.py       # Manifold/3MF/param runner, ECHO/WARNING capture, killpg coalescer
+│   ├── scad_parser.py           # Hybrid Customizer merger, lossless rewriter, parameterSets
 │   └── static/
-│       ├── viewer.html          # Three.js CAD viewport & UI
+│       ├── viewer.html          # Viewport shell, parameter sidebar, presets, import & export UI
+│       ├── viewer-scene.js      # Bare-specifier Three.js multi-mesh scene module
 │       ├── viewer-tools.js      # Pure-JS CAD helpers (zero deps, node:test covered)
 │       └── vendor/              # three@0.169.0 + STLLoader + OrbitControls (MIT)
+├── scripts/
+│   └── bambu_settle.py          # Standalone cross-OS CLI: profiles, settle, slice
 ├── desktop/
 │   └── plugin.js                # Desktop Half (plain ESM, no build step)
 ├── examples/                    # Read-only bundled test-cube.scad/.stl
@@ -167,6 +176,8 @@ Key design docs:
 - [CONTEXT.md](CONTEXT.md) — domain vocabulary
 - [ADR-0001: Dual-surface backend & data-URL `<SandboxedFrame>`](docs/adr/0001-dual-surface-ctx-rest-sandboxed-frame.md)
 - [ADR-0002: Portable `plugin.json` unified package](docs/adr/0002-portable-plugin-json-unified-package.md)
+- [ADR-0003: Gateway-unpacked 3MF & single-render STL pipeline](docs/adr/0003-gateway-unpacked-3mf-single-render-pipeline.md)
+- [ADR-0004: Dual-mode, two-tier Bambu profile settling](docs/adr/0004-dual-mode-bambu-profile-settling.md)
 - [Slicing recipes & MakerWorld 3MF preset-reset guide](skills/3d-printing/references/slicing.md)
 - [MCP tool reference](skills/3d-printing/references/mcp-tools.md)
 
@@ -177,6 +188,8 @@ pytest -q
 node --test tests/test_viewer_tools.mjs
 node --check desktop/plugin.js
 node --check dashboard/static/viewer-tools.js
+node --check dashboard/static/viewer-scene.js
+python3 scripts/bambu_settle.py profiles
 hermes plugins validate .
 hermes plugins doctor .
 ```

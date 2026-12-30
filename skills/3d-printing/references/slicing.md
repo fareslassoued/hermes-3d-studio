@@ -53,6 +53,30 @@ reference a parent `@base` JSON that the CLI does not always flatten (yielding `
 filament weight and a wrong time estimate). Merging `@base` + `@BBL <model>` into one
 resolved filament JSON before passing `--load-filaments` yields accurate weight and time.
 
+## 2b. Automated cross-OS settling CLI (`scripts/bambu_settle.py`)
+
+For reproducible cross-OS settling and slicing (Windows, macOS, Linux; single external
+spool or AMS), the plugin ships a stdlib-only helper that flattens `inherits` chains,
+handles single pre-quoted Windows command strings, preserves overrides with `- Copy` +
+`different_settings_to_system[0]`, and runs the 20 mm cube-template Tier 1 CLI pass when
+Bambu Studio is installed (Tier 2 pure-Python `project_settings.config` when only
+`$BAMBU_PROFILES_ROOT` JSONs exist):
+
+```bash
+python3 scripts/bambu_settle.py profiles [--profiles-root DIR]
+python3 scripts/bambu_settle.py settle part.3mf -o settled.3mf \
+  --printer "Bambu Lab A1 0.4 nozzle" --single-spool \
+  [--process "0.20mm Standard @BBL A1"] [--filament "Bambu PLA Basic @BBL A1"] \
+  [--ams-json trays.json] [--override wall_loops=3] [--studio-path PATH]
+python3 scripts/bambu_settle.py slice part.3mf --outputdir ./out \
+  --export-3mf out.gcode.3mf --printer "Bambu Lab A1 0.4 nozzle" --single-spool
+```
+
+Cross-machine confirmation rules still apply: when Hermes runs on a VPS and Bambu Studio
+lives on the user's desktop, state upfront what will run via `terminal(device="user")`
+and confirm first (or offer **Export ▾ → Download Bambu `.3mf` / Download STL** into the
+Bambu Studio GUI).
+
 Slicing a .3mf that has its own settings: pass only `--slice 0 --outputdir … --export-3mf … --allow-newer-file <file.3mf>`
 (no `--load-settings`) → the embedded project settings are used. Passing
 `--load-settings` replaces the process profile with the given preset.

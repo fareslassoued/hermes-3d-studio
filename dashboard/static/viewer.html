@@ -2455,7 +2455,7 @@ function setLayoutMode(mode, { persist = false } = {}) {
   if (persist) {
     if (EMBEDDED) {
       window.parent.postMessage(
-        { source: 'bambu-viewer', type: 'layout-mode-set', mode: next },
+        { source: '3d-studio-viewer', type: 'layout-mode-set', mode: next },
         '*'
       );
     } else {
@@ -3032,7 +3032,7 @@ async function handleAskHermes() {
   if (EMBEDDED) {
     window.parent.postMessage(
       {
-        source: 'bambu-viewer',
+        source: '3d-studio-viewer',
         type: 'ask',
         design: state.design,
         block,

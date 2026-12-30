@@ -1802,7 +1802,12 @@ def _preset_path(ctx: Dict[str, Any]) -> Path:
 
 
 def list_presets(name: str) -> Dict[str, Any]:
-    ctx = _preset_context(name)
+    validate_design_name(name)
+    ctx = _design_context(name)
+    if ctx["readonly"]:
+        return {"ok": True, "design": name, "readonly": True, "presets": {}}
+    if ctx["design_dir"] is None:
+        raise DesignStoreError(404, "design_not_found", f"Design '{name}' was not found.")
     path = _preset_path(ctx)
     lock = _design_lock(name, ctx["root"])
     with lock:
@@ -2021,18 +2026,22 @@ def _bambu_studio_cli() -> Optional[str]:
     env_path = os.environ.get("BAMBU_STUDIO_PATH", "").strip()
     candidates: List[Path] = []
     if env_path:
-        return str(Path(env_path).expanduser())
-    else:
-        for name in ("bambu-studio", "BambuStudio", "bambu-studio.exe", "BambuStudio.exe"):
-            found = shutil.which(name)
-            if found:
-                candidates.append(Path(found))
-        candidates.extend(
-            [
-                Path("/Applications/BambuStudio.app/Contents/MacOS/BambuStudio"),
-                Path(r"C:\Program Files\Bambu Studio\bambu-studio.exe"),
-            ]
-        )
+        env_candidate = Path(env_path).expanduser()
+        try:
+            if env_candidate.is_file():
+                return str(env_candidate)
+        except OSError:
+            pass
+    for name in ("bambu-studio", "BambuStudio", "bambu-studio.exe", "BambuStudio.exe"):
+        found = shutil.which(name)
+        if found:
+            candidates.append(Path(found))
+    candidates.extend(
+        [
+            Path("/Applications/BambuStudio.app/Contents/MacOS/BambuStudio"),
+            Path(r"C:\Program Files\Bambu Studio\bambu-studio.exe"),
+        ]
+    )
     for candidate in candidates:
         try:
             if candidate.is_file() and os.access(str(candidate), os.X_OK):
@@ -2180,34 +2189,47 @@ def export_bambu_3mf(
             cleaned_params,
             source_text,
         )
-        plate_results.append(first)
         markers_plates = first["metadata"].get("plates")
         plate_count = 1
+        current_plate = 1
+        plate_param = ""
         if isinstance(markers_plates, Mapping):
             try:
                 plate_count = int(markers_plates.get("count", 1))
             except (TypeError, ValueError):
                 plate_count = 1
+            try:
+                current_plate = int(markers_plates.get("current", 1))
+            except (TypeError, ValueError):
+                current_plate = 1
             plate_param = markers_plates.get("param")
             if not isinstance(plate_param, str) or not plate_param:
                 raise DesignStoreError(422, "export_failed", "Invalid multi-plate marker.")
+            if current_plate < 1 or current_plate > max(plate_count, 1):
+                raise DesignStoreError(422, "export_failed", "Invalid multi-plate current index.")
         if plate_count > MAX_BAMBU_PLATES:
             raise DesignStoreError(
                 400,
                 "too_many_plates",
                 f"At most {MAX_BAMBU_PLATES} plates are supported.",
             )
-        for plate_index in range(2, plate_count + 1):
-            plate_params = dict(cleaned_params)
-            plate_params[plate_param] = plate_index
-            result = _export_render_plate(
-                runner,
-                scad_path,
-                tmp_dir / f"plate_{plate_index}.stl",
-                plate_params,
-                source_text,
-            )
-            plate_results.append(result)
+        if plate_count <= 1:
+            plate_results.append(first)
+        else:
+            for plate_index in range(1, plate_count + 1):
+                if plate_index == current_plate:
+                    plate_results.append(first)
+                    continue
+                plate_params = dict(cleaned_params)
+                plate_params[plate_param] = plate_index
+                result = _export_render_plate(
+                    runner,
+                    scad_path,
+                    tmp_dir / f"plate_{plate_index}.stl",
+                    plate_params,
+                    source_text,
+                )
+                plate_results.append(result)
 
         plates_payload: List[Dict[str, Any]] = []
         for result in plate_results:

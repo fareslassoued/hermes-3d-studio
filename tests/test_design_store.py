@@ -1506,8 +1506,13 @@ def test_parameter_presets_crud_readonly_and_containment(ds, workspace_env, tmp_
     assert excinfo.value.status == 400
     assert excinfo.value.code == "invalid_preset"
 
+    assert ds.list_presets("test-cube") == {
+        "ok": True,
+        "design": "test-cube",
+        "readonly": True,
+        "presets": {},
+    }
     for call in (
-        lambda: ds.list_presets("test-cube"),
         lambda: ds.save_preset("test-cube", "Draft", {"width": 1}),
         lambda: ds.delete_preset("test-cube", "Draft"),
     ):
@@ -1790,3 +1795,23 @@ def test_export_bambu_3mf_multiplate_and_solid_region_rejection(
         ds.export_bambu_3mf("multi", as_json=True)
     assert excinfo.value.status == 422
     assert excinfo.value.code == "export_failed"
+
+
+def test_export_bambu_3mf_multiplate_default_middle_plate_orders_without_duplicate(
+    ds, workspace_env, monkeypatch
+):
+    write_design(workspace_env, "multi_mid", scad="Plate = 2;\ncube(10);\n")
+    mid_runner = Colored3mfRunner(echo=['["3d:plates", "Plate", 3, 2]'])
+    monkeypatch.setattr(ds, "get_runner", lambda: mid_runner)
+    monkeypatch.setenv("BAMBU_PROFILES_ROOT", "/nonexistent-profiles-root")
+    result = ds.export_bambu_3mf("multi_mid", as_json=True)
+    assert result["plates"] == 3
+    requested_plates = [call["params"].get("Plate") for call in mid_runner.calls]
+    assert requested_plates == [None, 1, 3]
+    assert len(mid_runner.calls) == 3
+
+
+def test_bambu_studio_cli_ignores_nonexistent_env_path(ds, tmp_path, monkeypatch):
+    monkeypatch.setenv("BAMBU_STUDIO_PATH", str(tmp_path / "missing-bambu-studio"))
+    monkeypatch.setattr(ds.shutil, "which", lambda _name: None)
+    assert ds._bambu_studio_cli() is None
