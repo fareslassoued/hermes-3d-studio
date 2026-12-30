@@ -1223,3 +1223,570 @@ def test_save_design_invalid_param_skips_snapshot_and_returns_refreshed_versions
     assert saved_src["ok"] is True
     assert [v["id"] for v in saved_src["versions"]] == ["0003", "0002", "0001"]
     assert saved_src["current_version"] == 7
+
+
+# ── v0.2 metadata cache, coalescer, presets, notes, import, Bambu export ────
+
+
+def _cube_mesh_arrays(dx=10.0, dy=10.0, dz=10.0):
+    points = [
+        (0.0, 0.0, 0.0), (dx, 0.0, 0.0), (dx, dy, 0.0), (0.0, dy, 0.0),
+        (0.0, 0.0, dz), (dx, 0.0, dz), (dx, dy, dz), (0.0, dy, dz),
+    ]
+    faces = [
+        (0, 3, 2), (0, 2, 1), (4, 5, 6), (4, 6, 7), (0, 1, 5), (0, 5, 4),
+        (3, 7, 6), (3, 6, 2), (0, 4, 7), (0, 7, 3), (1, 2, 6), (1, 6, 5),
+    ]
+    verts = [coord for point in points for coord in point]
+    tris = [index for face in faces for index in face]
+    return verts, tris
+
+
+def colored_3mf_bytes(ds, colors=("#FF0000", "#0000FF"), same_color=False):
+    import io as _io
+    import zipfile as _zipfile
+
+    verts, tris = _cube_mesh_arrays()
+    vertices = "".join(
+        f'<vertex x="{verts[i]}" y="{verts[i + 1]}" z="{verts[i + 2]}"/>'
+        for i in range(0, len(verts), 3)
+    )
+    tri_xml = []
+    for tri_index in range(12):
+        p1 = 0 if same_color else (0 if tri_index < 6 else 1)
+        tri_xml.append(
+            f'<triangle v1="{tris[tri_index * 3]}" '
+            f'v2="{tris[tri_index * 3 + 1]}" '
+            f'v3="{tris[tri_index * 3 + 2]}" p1="{p1}"/>'
+        )
+    color_list = (colors[0],) if same_color else colors
+    palette = "".join(f'<color color="{color}"/>' for color in color_list)
+    model = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<model unit="millimeter" '
+        'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+        '<resources>'
+        f'<colorgroup id="1">{palette}</colorgroup>'
+        '<object id="2" type="model" pid="1" pindex="0"><mesh>'
+        f"<vertices>{vertices}</vertices><triangles>{''.join(tri_xml)}</triangles>"
+        "</mesh></object></resources>"
+        '<build><item objectid="2"/></build></model>'
+    )
+    buffer = _io.BytesIO()
+    with _zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("3D/3dmodel.model", model)
+    return buffer.getvalue()
+
+
+class Colored3mfRunner:
+    def __init__(self, *, echo=None, same_color=False, colors=("#FF0000", "#0000FF")):
+        self.echo = list(echo or [])
+        self.same_color = same_color
+        self.colors = colors
+        self.calls = []
+        self.payload = colored_3mf_bytes(None, colors=colors, same_color=same_color)
+
+    def capabilities(self):
+        return {"manifold": True, "export_3mf": True, "export_param": False}
+
+    def render_file(self, scad_path, out_path, params=None, *, fmt=None, cancel_event=None):
+        self.calls.append({"params": dict(params or {}), "fmt": fmt})
+        out = Path(out_path)
+        if fmt == "3mf":
+            out.write_bytes(self.payload)
+        else:
+            parsed = load_mesh_store().read_3mf(self.payload)
+            out.write_bytes(load_mesh_store().mesh_to_binary_stl(parsed))
+        echoes = list(self.echo)
+        if echoes and params and params.get("Plate") == 2:
+            echoes = [line.replace('"Plate", 2, 1', '"Plate", 2, 2') for line in echoes]
+        return {
+            "elapsed_ms": 7,
+            "backend": "manifold",
+            "fmt": fmt or "stl",
+            "warnings": ["watch wall thickness"],
+            "echo": echoes,
+        }
+
+
+def load_mesh_store():
+    existing = sys.modules.get("hermes_3d_studio_mesh_3mf")
+    if existing is not None and hasattr(existing, "analyze_mesh"):
+        return existing
+    for module in sys.modules.values():
+        if (
+            getattr(module, "__file__", None)
+            and str(module.__file__).endswith("dashboard/mesh_3mf.py")
+            and hasattr(module, "analyze_mesh")
+        ):
+            return module
+    from importlib.util import module_from_spec, spec_from_file_location
+
+    spec = spec_from_file_location(
+        "hermes_3d_studio_mesh_3mf_test_helper", ROOT / "dashboard" / "mesh_3mf.py"
+    )
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_model_json_defaults_for_preexisting_stl(ds, workspace_env):
+    write_design(
+        workspace_env,
+        "plain",
+        stl_bytes=make_ascii_stl(cube_triangles(2, 2, 2)),
+    )
+    payload = ds.model_json("plain")
+    assert payload["preview_parts"] == []
+    assert payload["palette"] == []
+    assert payload["monochrome"] is True
+    assert payload["plates"] is None
+    assert payload["warnings"] == []
+    assert payload["echo"] == []
+
+
+def test_commit_design_source_caches_3mf_preview_metadata(ds, workspace_env, monkeypatch):
+    write_design(workspace_env, "part", scad="width = 10;\ncube(width);\n")
+    runner = Colored3mfRunner(
+        echo=[
+            '["3d:plates", "Plate", 2, 1]',
+            '["3d:solid", [0, 0, 10, 10]]',
+            '"hello"',
+        ]
+    )
+    monkeypatch.setattr(ds, "get_runner", lambda: runner)
+    ctx = ds._design_context("part")
+    result = ds.commit_design_source(ctx, "width = 12;\ncube(width);\n", reason="test commit")
+    assert result["ok"] is True
+    assert result["monochrome"] is False
+    assert len(result["palette"]) == 2
+    assert len(result["preview_parts"]) == 2
+    assert result["plates"] == {"param": "Plate", "count": 2, "current": 1}
+    assert result["warnings"] == ["watch wall thickness"]
+    assert result["echo"][0] == "Multi-plate: Plate 1/2"
+    assert any("Solid infill: 1 region(s)" == item for item in result["echo"])
+    assert any("hello" in item for item in result["echo"])
+
+    # Cached metadata is returned by model_json without re-rendering.
+    import base64 as _base64
+
+    part = result["preview_parts"][0]
+    positions = _base64.b64decode(part["positions_b64"])
+    assert len(positions) % 4 == 0
+    monkeypatch.setattr(
+        ds,
+        "get_runner",
+        lambda: (_ for _ in ()).throw(AssertionError("must not re-render")),
+    )
+    payload = ds.model_json("part")
+    assert payload["monochrome"] is False
+    assert payload["palette"] == result["palette"]
+    assert payload["preview_parts"] == result["preview_parts"]
+    assert payload["plates"] == result["plates"]
+    assert payload["warnings"] == result["warnings"]
+    assert payload["echo"] == result["echo"]
+
+    # Changing the exported STL invalidates the cached sidecar metadata.
+    export_path = workspace_env / "part" / "exports" / "part.stl"
+    export_path.write_bytes(make_ascii_stl(cube_triangles(1, 1, 1)))
+    fresh = ds.model_json("part")
+    assert fresh["preview_parts"] == []
+    assert fresh["palette"] == []
+    assert fresh["monochrome"] is True
+    assert fresh["plates"] is None
+
+
+def test_preview_coalescer_cancels_previous_and_exposes_error(ds):
+    engine = ds.openscad_engine
+    token1 = engine.begin_preview("demoxyz")
+    event1 = engine.preview_cancel_event("demoxyz", token1)
+    assert event1 is not None and not event1.is_set()
+    token2 = engine.begin_preview("demoxyz")
+    assert event1.is_set()
+    assert engine.is_preview_current("demoxyz", token1) is False
+    assert engine.is_preview_current("demoxyz", token2) is True
+    engine.finish_preview("demoxyz", token1)
+    assert engine.is_preview_current("demoxyz", token2) is True
+    engine.finish_preview("demoxyz", token2)
+    assert engine.is_preview_current("demoxyz", token2) is False
+    assert engine.preview_cancel_event("demoxyz", token2) is None
+
+    error = ds.RenderSupersededError()
+    assert isinstance(error, ds.DesignStoreError)
+    assert error.status == 409
+    assert error.code == "render_superseded"
+
+
+def test_notes_done_reopen_and_legacy_normalization(ds, workspace_env):
+    design_dir = write_design(workspace_env, "part")
+    legacy = {
+        "id": "legacy1",
+        "point": [1.0, 2.0, 3.0],
+        "text": "old note",
+        "author": "user",
+        "created": "2026-01-01T00:00:00.000Z",
+    }
+    (design_dir / "notes.json").write_text(json.dumps([legacy]), encoding="utf-8")
+    notes = ds.get_notes("part")["notes"]
+    assert notes == [dict(legacy, done=False)]
+
+    added = ds.add_note("part", {"point": [0, 0, 1], "text": "new note"})
+    assert added["note"]["done"] is False
+    note_id = added["note"]["id"]
+
+    patched = ds.patch_note("part", "legacy1", {"done": True})
+    assert patched["note"]["id"] == "legacy1"
+    assert patched["note"]["done"] is True
+    assert {n["id"]: n["done"] for n in patched["notes"]} == {
+        "legacy1": True,
+        note_id: False,
+    }
+    stored = json.loads((design_dir / "notes.json").read_text(encoding="utf-8"))
+    assert {n["id"]: n["done"] for n in stored} == {"legacy1": True, note_id: False}
+
+    reopened = ds.patch_note("part", "legacy1", {"done": False})
+    assert reopened["note"]["done"] is False
+
+    for payload in ({"done": "yes"}, {"done": 1}, {}, []):
+        with pytest.raises(ds.DesignStoreError) as excinfo:
+            ds.patch_note("part", note_id, payload)
+        assert excinfo.value.status == 400
+        assert excinfo.value.code == "invalid_note"
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.patch_note("part", "missingid", {"done": True})
+    assert excinfo.value.status == 404
+    assert excinfo.value.code == "note_not_found"
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.patch_note("part", "bad id", {"done": True})
+    assert excinfo.value.status == 400
+    assert excinfo.value.code == "invalid_note_id"
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.patch_note("test-cube", "legacy1", {"done": True})
+    assert excinfo.value.status == 400
+    assert excinfo.value.code == "readonly_design"
+
+
+def test_parameter_presets_crud_readonly_and_containment(ds, workspace_env, tmp_path):
+    design_dir = write_design(workspace_env, "part")
+    saved = ds.save_preset("part", "Draft", {"width": 20, "chamfer": True})
+    assert saved["ok"] is True
+    assert saved["preset"] == "Draft"
+    assert saved["params"] == {"width": 20, "chamfer": True}
+    assert saved["presets"] == {"Draft": {"width": 20, "chamfer": True}}
+    preset_file = design_dir / "part.json"
+    doc = json.loads(preset_file.read_text(encoding="utf-8"))
+    assert doc == {
+        "fileFormatVersion": "1",
+        "parameterSets": {"Draft": {"width": 20, "chamfer": True}},
+    }
+    doc["unrelated"] = {"keep": 1}
+    preset_file.write_text(json.dumps(doc), encoding="utf-8")
+
+    ds.save_preset("part", "Tall", {"width": 40})
+    listed = ds.list_presets("part")
+    assert listed == {
+        "ok": True,
+        "design": "part",
+        "readonly": False,
+        "presets": {"Draft": {"width": 20, "chamfer": True}, "Tall": {"width": 40}},
+    }
+    deleted = ds.delete_preset("part", "Draft")
+    assert deleted["deleted"] == "Draft"
+    assert deleted["presets"] == {"Tall": {"width": 40}}
+    doc = json.loads(preset_file.read_text(encoding="utf-8"))
+    assert doc["unrelated"] == {"keep": 1}
+    assert doc["fileFormatVersion"] == "1"
+
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.delete_preset("part", "Draft")
+    assert excinfo.value.status == 404
+    assert excinfo.value.code == "preset_not_found"
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.save_preset("part", "../evil", {"width": 1})
+    assert excinfo.value.status == 400
+    assert excinfo.value.code == "invalid_preset"
+
+    for call in (
+        lambda: ds.list_presets("test-cube"),
+        lambda: ds.save_preset("test-cube", "Draft", {"width": 1}),
+        lambda: ds.delete_preset("test-cube", "Draft"),
+    ):
+        with pytest.raises(ds.DesignStoreError) as excinfo:
+            call()
+        assert excinfo.value.status == 400
+        assert excinfo.value.code == "readonly_design"
+
+    other_dir = write_design(workspace_env, "linked")
+    outside = tmp_path / "outside.json"
+    outside.write_text('{"fileFormatVersion": "1", "parameterSets": {}}', encoding="utf-8")
+    (other_dir / "linked.json").symlink_to(outside)
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.list_presets("linked")
+    assert excinfo.value.status == 400
+
+
+def test_import_design_stl_without_openscad_and_validation(ds, workspace_env, tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENSCAD_PATH", str(tmp_path / "missing-openscad"))
+    example_stl = (ROOT / "examples" / "test-cube.stl").read_bytes()
+    encoded = base64.b64encode(example_stl).decode("ascii")
+    result = ds.import_design("imported", "Mesh.STL", encoded)
+    assert result["ok"] is True
+    assert result["name"] == "imported"
+    assert result["readonly"] is False
+    assert result["source"] == "workspace"
+    assert result["design"]["name"] == "imported"
+    assert result["design"]["has_model"] is True
+    assert result["params"] == [
+        {
+            "name": "scale_percent",
+            "value": 100,
+            "type": "number",
+            "section": None,
+            "comment": None,
+            "min": 10,
+            "max": 400,
+            "step": 1,
+            "unit": None,
+            "options": None,
+        },
+        {
+            "name": "turn",
+            "value": 0,
+            "type": "number",
+            "section": None,
+            "comment": None,
+            "min": 0,
+            "max": 345,
+            "step": 15,
+            "unit": None,
+            "options": None,
+        },
+        {
+            "name": "on_side",
+            "value": False,
+            "type": "boolean",
+            "section": None,
+            "comment": None,
+            "min": None,
+            "max": None,
+            "step": None,
+            "unit": None,
+            "options": None,
+        },
+        {
+            "name": "model_color",
+            "value": "#C0C0C0",
+            "type": "color",
+            "section": None,
+            "comment": "color",
+            "min": None,
+            "max": None,
+            "step": None,
+            "unit": None,
+            "options": None,
+        },
+    ]
+    design_dir = workspace_env / "imported"
+    assert (design_dir / "imported.stl").read_bytes() == example_stl
+    scad = (design_dir / "imported.scad").read_text(encoding="utf-8")
+    assert "scale_percent = 100; // [10:1:400]" in scad
+    assert "turn = 0; // [0:15:345]" in scad
+    assert "on_side = false;" in scad
+    assert 'model_color = "#C0C0C0"; // color' in scad
+    assert 'import("imported.stl")' in scad
+    assert (design_dir / "exports" / "imported.stl").read_bytes() == example_stl
+    assert result["bbox"]["size"] == [20.0, 20.0, 15.0]
+
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.import_design("imported", "mesh.stl", encoded)
+    assert excinfo.value.status == 409
+    assert excinfo.value.code == "design_exists"
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.import_design("badname", "mesh.obj", encoded)
+    assert excinfo.value.status == 400
+    assert excinfo.value.code == "invalid_filename"
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.import_design("badname", "mesh.stl", "not base64!!")
+    assert excinfo.value.status == 400
+    assert excinfo.value.code == "invalid_base64"
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.import_design("badname", "mesh.stl", base64.b64encode(b"not a mesh").decode())
+    assert excinfo.value.status == 422
+    assert excinfo.value.code == "invalid_mesh"
+
+    mesh_mod = load_mesh_store()
+    three_mf = colored_3mf_bytes(ds)
+    result_3mf = ds.import_design(
+        "from3mf", "model.3mf", base64.b64encode(three_mf).decode()
+    )
+    assert result_3mf["design"]["has_model"] is True
+    assert (workspace_env / "from3mf" / "imported.3mf").read_bytes() == three_mf
+    assert (workspace_env / "from3mf" / "exports" / "from3mf.stl").is_file()
+    export_metrics = mesh_mod.analyze_mesh(
+        (workspace_env / "from3mf" / "exports" / "from3mf.stl").read_bytes(), "stl"
+    )
+    assert export_metrics["watertight"] is True
+    assert export_metrics["volume"] == pytest.approx(1000.0, rel=1e-5)
+
+    monkeypatch.setattr(ds, "MAX_JSON_MODEL_BYTES", 10)
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.import_design("toolarge", "mesh.stl", encoded)
+    assert excinfo.value.status == 413
+    assert excinfo.value.code == "model_too_large"
+
+
+def test_get_design_info_merges_native_customizer_metadata(ds, workspace_env, monkeypatch):
+    write_design(workspace_env, "part", scad='width = 20;\nmode = "a";\n')
+
+    class ParamRunner:
+        def export_params(self, scad_path, source):
+            return {
+                "parameters": [
+                    {
+                        "name": "width",
+                        "type": "number",
+                        "caption": "Overall width",
+                        "group": "Dimensions",
+                    },
+                    {
+                        "name": "mode",
+                        "type": "string",
+                        "options": [{"name": "A", "value": "a"}, {"name": "B", "value": "b"}],
+                        "group": "Choices",
+                    },
+                ]
+            }
+
+    monkeypatch.setattr(ds, "has_openscad", lambda: True)
+    monkeypatch.setattr(ds, "get_runner", lambda: ParamRunner())
+    info = ds.get_design_info("part")
+    params = {param["name"]: param for param in info["params"]}
+    assert params["width"]["comment"] == "Overall width"
+    assert params["width"]["section"] == "Dimensions"
+    assert params["mode"]["section"] == "Choices"
+    assert params["mode"]["options"] == [
+        {"name": "A", "value": "a"},
+        {"name": "B", "value": "b"},
+    ]
+    monkeypatch.setattr(ds, "has_openscad", lambda: False)
+    info2 = ds.get_design_info("part")
+    params2 = {param["name"]: param for param in info2["params"]}
+    assert params2["width"]["comment"] is None
+    assert params2["width"]["section"] is None
+
+
+def _write_export_profiles(root: Path):
+    for category in ("machine", "process", "filament"):
+        (root / category).mkdir(parents=True, exist_ok=True)
+    (root / "machine" / "A1.json").write_text(
+        json.dumps(
+            {
+                "name": "Bambu Lab A1 0.4 nozzle",
+                "printer_model": "A1",
+                "nozzle_diameter": ["0.4"],
+                "printable_area": ["0x0", "256x0", "256x256", "0x256"],
+                "printable_height": "256",
+                "wipe_tower_x": "15",
+                "wipe_tower_y": "-17",
+            }
+        ),
+        encoding="utf-8",
+    )
+    (root / "process" / "std.json").write_text(
+        json.dumps(
+            {
+                "name": "0.20mm Standard @BBL A1",
+                "compatible_printers": ["Bambu Lab A1 0.4 nozzle"],
+                "wall_loops": "2",
+                "sparse_infill_density": "15%",
+                "wipe_tower_x": ["250"],
+                "wipe_tower_y": ["-5"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (root / "filament" / "pla.json").write_text(
+        json.dumps(
+            {
+                "name": "Bambu PLA Basic @BBL A1",
+                "filament_id": "GFA00",
+                "filament_type": "PLA",
+                "nozzle_temperature": ["220"],
+                "compatible_printers": ["Bambu Lab A1 0.4 nozzle"],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_export_bambu_3mf_geometry_profile_settling_and_cap(
+    ds, workspace_env, tmp_path, monkeypatch
+):
+    write_design(workspace_env, "part", scad="width = 10;\ncube(width);\n")
+    runner = Colored3mfRunner()
+    monkeypatch.setattr(ds, "get_runner", lambda: runner)
+    monkeypatch.delenv("BAMBU_STUDIO_PATH", raising=False)
+    monkeypatch.setenv("BAMBU_PROFILES_ROOT", str(tmp_path / "no-profiles"))
+
+    geometry_only = ds.export_bambu_3mf("part", as_json=True)
+    assert geometry_only["ok"] is True
+    assert geometry_only["design"] == "part"
+    assert geometry_only["filename"] == "part.3mf"
+    assert geometry_only["settle_tier"] == "geometry_only"
+    assert geometry_only["plates"] == 1
+    assert len(geometry_only["palette"]) == 2
+    assert geometry_only["size"] == len(base64.b64decode(geometry_only["data_base64"]))
+
+    raw_bytes = ds.export_bambu_3mf("part", as_json=False)
+    assert isinstance(raw_bytes, bytes)
+    assert raw_bytes[:2] == b"PK"
+
+    profiles_root = tmp_path / "profiles"
+    _write_export_profiles(profiles_root)
+    monkeypatch.setenv("BAMBU_PROFILES_ROOT", str(profiles_root))
+    settled = ds.export_bambu_3mf("part", printer="a1", as_json=True)
+    assert settled["settle_tier"] == "profile_json"
+    assert settled["palette"][0]["color"] in ("#FF0000", "#0000FF")
+    archive = ds.mesh_3mf  # keep namespace check local
+    import io as _io
+    import zipfile as _zipfile
+
+    zipped = _zipfile.ZipFile(_io.BytesIO(base64.b64decode(settled["data_base64"])))
+    config = json.loads(zipped.read("Metadata/project_settings.config"))
+    assert config["printer_settings_id"] == "Bambu Lab A1 0.4 nozzle"
+    assert config["print_settings_id"] == "0.20mm Standard @BBL A1 - Copy"
+    assert config["curr_bed_type"] == "Textured PEI Plate"
+    assert len(config["filament_colour"]) == 2
+    assert config["wipe_tower_x"] == ["250", "250"] or config["wipe_tower_x"] == ["250"]
+
+    listed = ds.list_bambu_profiles()
+    assert listed["available"] is True
+    assert listed["machines"][0]["machine"] == "Bambu Lab A1 0.4 nozzle"
+    assert archive is ds.mesh_3mf
+
+    monkeypatch.setattr(ds, "MAX_JSON_MODEL_BYTES", 10)
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.export_bambu_3mf("part", printer="a1", as_json=True)
+    assert excinfo.value.status == 413
+    assert excinfo.value.code == "model_too_large"
+
+
+def test_export_bambu_3mf_multiplate_and_solid_region_rejection(
+    ds, workspace_env, monkeypatch
+):
+    write_design(workspace_env, "multi", scad="plate = 1;\ncube(10);\n")
+    plate_runner = Colored3mfRunner(echo=['["3d:plates", "Plate", 2, 1]'])
+    monkeypatch.setattr(ds, "get_runner", lambda: plate_runner)
+    monkeypatch.setenv("BAMBU_PROFILES_ROOT", "/nonexistent-profiles-root")
+    result = ds.export_bambu_3mf("multi", as_json=True)
+    assert result["plates"] == 2
+    assert result["settle_tier"] == "geometry_only"
+    plate_calls = [call["params"] for call in plate_runner.calls]
+    assert any(params.get("Plate") == 2 for params in plate_calls)
+
+    solid_runner = Colored3mfRunner(echo=['["3d:solid", [0, 0, 5, 10]]'])
+    monkeypatch.setattr(ds, "get_runner", lambda: solid_runner)
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.export_bambu_3mf("multi", as_json=True)
+    assert excinfo.value.status == 422
+    assert excinfo.value.code == "export_failed"

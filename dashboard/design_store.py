@@ -1,26 +1,27 @@
-"""Workspace design discovery, STL analysis, OpenSCAD rendering, and saving.
+"""Workspace design discovery, rendering, saving, Bambu export, and sidecars.
 
-The module is deliberately dependency-free (standard library only) so it can be
-loaded both by ``dashboard/plugin_api.py`` and by unit tests without adding the
-plugin directory to ``sys.path``.
+Dependency-free (standard library only) so Hermes can load it by file path
+without ``dashboard/`` on ``sys.path``.  Sibling modules are loaded through
+``dashboard/_loader.py``.
 """
 
 from __future__ import annotations
 
 import atexit
 import base64
+import binascii
+import copy
 import hashlib
 import importlib
 import importlib.util
+import inspect
 import json
 import math
 import os
 import re
 import secrets
 import shutil
-import signal
 import struct
-import subprocess
 import sys
 import tempfile
 import threading
@@ -32,87 +33,72 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 MAX_JSON_MODEL_BYTES = 25 * 1024 * 1024
 MAX_SOURCE_BYTES = 512 * 1024
-MAX_PARAM_OVERRIDES = 128
-MAX_PARAM_STRING_CHARS = 4096
-MAX_PARAM_TOTAL_BYTES = 64 * 1024
 DEFAULT_RENDER_TIMEOUT = 60.0
-
 DESIGN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-PARAM_KEY_RE = re.compile(r"^\$?[A-Za-z_][A-Za-z0-9_]*$")
 NOTE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 VERSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 TOKEN_RE = re.compile(r"^[0-9a-f]{32}$")
 BUNDLED_EXAMPLES = ("test-cube",)
 MAX_NOTE_TEXT_CHARS = 2000
 MAX_NOTE_AUTHOR_CHARS = 64
+MAX_BAMBU_PLATES = 16
+MAX_BAMBU_FILAMENTS = 9
 
-_EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "examples"
 _HERE = Path(__file__).resolve().parent
-
-_NUM = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
-_VERTEX_RE = re.compile(
-    rf"\bvertex\s+({_NUM})\s+({_NUM})\s+({_NUM})",
-    re.IGNORECASE,
-)
+_EXAMPLES_DIR = _HERE.parent / "examples"
 
 
-def _load_sibling(name: str):
+def _bootstrap_loader():
     if __package__:
-        return importlib.import_module(f"{__package__}.{name}")
-    module_name = f"hermes_3d_studio_{name}"
-    existing = sys.modules.get(module_name)
-    if existing is not None:
-        return existing
-    path = _HERE / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"Cannot load sibling module {name}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
-    try:
-        spec.loader.exec_module(module)
-    except Exception:
-        sys.modules.pop(module_name, None)
-        raise
+        module = importlib.import_module(f"{__package__}._loader")
+    else:
+        module_name = "hermes_3d_studio__loader"
+        module = sys.modules.get(module_name)
+        if module is None:
+            spec = importlib.util.spec_from_file_location(module_name, _HERE / "_loader.py")
+            if spec is None or spec.loader is None:
+                raise ImportError("Cannot load sibling module _loader")
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[module_name] = module
+            try:
+                spec.loader.exec_module(module)
+            except Exception:
+                sys.modules.pop(module_name, None)
+                raise
     return module
 
 
+_loader = _bootstrap_loader()
+
+
+def _load_sibling(name: str):
+    """Load a sibling module safely in package and standalone modes."""
+    return _loader.load_sibling(name, _HERE)
+
+
 scad_parser = _load_sibling("scad_parser")
+mesh_3mf = _load_sibling("mesh_3mf")
+bambu_profiles = _load_sibling("bambu_profiles")
+openscad_engine = _load_sibling("openscad_engine")
 
-
-class DesignStoreError(Exception):
-    """Domain error carrying a clean HTTP response contract."""
-
-    def __init__(self, status: int, code: str, message: str, **extra: Any) -> None:
-        super().__init__(message)
-        self.status = status
-        self.code = code
-        self.message = message
-        self.extra = extra
-
-
-class OpenScadNotFoundError(DesignStoreError):
-    def __init__(self, message: str = "OpenSCAD not found — set OPENSCAD_PATH.") -> None:
-        super().__init__(503, "openscad_not_found", message)
-
-
-class RenderTimeoutError(DesignStoreError):
-    def __init__(self, timeout: float) -> None:
-        super().__init__(
-            504,
-            "render_timeout",
-            f"OpenSCAD render timed out after {timeout:g}s.",
-        )
-
-
-class RenderFailedError(DesignStoreError):
-    def __init__(self, message: str, **extra: Any) -> None:
-        super().__init__(422, "render_failed", message, **extra)
-
-
-class InvalidParamsError(DesignStoreError):
-    def __init__(self, message: str) -> None:
-        super().__init__(400, "invalid_params", message)
+# Re-export the domain error contract and engine helpers for existing callers.
+DesignStoreError = openscad_engine.DesignStoreError
+OpenScadNotFoundError = openscad_engine.OpenScadNotFoundError
+RenderTimeoutError = openscad_engine.RenderTimeoutError
+RenderFailedError = openscad_engine.RenderFailedError
+RenderSupersededError = openscad_engine.RenderSupersededError
+InvalidParamsError = openscad_engine.InvalidParamsError
+resolve_openscad_binary = openscad_engine.resolve_openscad_binary
+has_openscad = openscad_engine.has_openscad
+_render_timeout = openscad_engine._render_timeout
+_validate_param_overrides = openscad_engine._validate_param_overrides
+OpenScadRunner = openscad_engine.OpenScadRunner
+OpenScadEngine = openscad_engine.OpenScadEngine
+MAX_PARAM_OVERRIDES = openscad_engine.MAX_PARAM_OVERRIDES
+MAX_PARAM_STRING_CHARS = openscad_engine.MAX_PARAM_STRING_CHARS
+MAX_PARAM_TOTAL_BYTES = openscad_engine.MAX_PARAM_TOTAL_BYTES
+PARAM_KEY_RE = openscad_engine.PARAM_KEY_RE
+DEFAULT_RENDER_TIMEOUT = openscad_engine.DEFAULT_RENDER_TIMEOUT
 
 
 def workspace_root() -> Path:
@@ -163,156 +149,15 @@ def _design_dir(name: str, root: Optional[Path] = None) -> Path:
     return candidate
 
 
-def resolve_openscad_binary() -> Optional[str]:
-    """$OPENSCAD_PATH (strict when set) then PATH then common install locations."""
-    env_path = os.environ.get("OPENSCAD_PATH", "").strip()
-    if env_path:
-        candidate = Path(env_path).expanduser()
-        if candidate.is_file() and os.access(str(candidate), os.X_OK):
-            return str(candidate)
-        return None
-    which = shutil.which("openscad")
-    if which:
-        return which
-    candidates = [
-        Path.home() / ".local/bin/openscad",
-        Path("/usr/bin/openscad"),
-        Path("/usr/local/bin/openscad"),
-        Path("/snap/bin/openscad"),
-        Path("/Applications/OpenSCAD.app/Contents/MacOS/OpenSCAD"),
-    ]
-    for candidate in candidates:
-        try:
-            if candidate.is_file() and os.access(str(candidate), os.X_OK):
-                return str(candidate)
-        except OSError:
-            continue
-    return None
-
-
-def has_openscad() -> bool:
-    return resolve_openscad_binary() is not None
-
-
-# ── STL analysis ────────────────────────────────────────────────────────────
-
-
-def _parse_binary_stl(
-    data: bytes,
-    strict_size: bool = True,
-) -> Optional[List[Tuple[Tuple[float, float, float], ...]]]:
-    if len(data) < 84:
-        return None
-    count = struct.unpack_from("<I", data, 80)[0]
-    if count == 0:
-        return None
-    expected = 84 + count * 50
-    if strict_size and expected != len(data):
-        return None
-    if not strict_size and expected > len(data):
-        return None
-    triangles: List[Tuple[Tuple[float, float, float], ...]] = []
-    unpack = struct.Struct("<12fH").unpack_from
-    offset = 84
-    try:
-        for _ in range(count):
-            values = unpack(data, offset)
-            v1 = (float(values[3]), float(values[4]), float(values[5]))
-            v2 = (float(values[6]), float(values[7]), float(values[8]))
-            v3 = (float(values[9]), float(values[10]), float(values[11]))
-            triangles.append((v1, v2, v3))
-            offset += 50
-    except struct.error:
-        return None
-    return triangles
-
-
-def _parse_ascii_stl(data: bytes) -> Optional[List[Tuple[Tuple[float, float, float], ...]]]:
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        text = data.decode("latin-1", errors="ignore")
-    matches = _VERTEX_RE.findall(text)
-    if not matches or len(matches) % 3 != 0:
-        return None
-    if "facet" not in text.lower() and "solid" not in text.lower():
-        return None
-    triangles = []
-    for i in range(0, len(matches), 3):
-        tri = tuple(
-            (float(matches[j][0]), float(matches[j][1]), float(matches[j][2]))
-            for j in (i, i + 1, i + 2)
-        )
-        triangles.append(tri)  # type: ignore[arg-type]
-    return triangles
-
-
-def _quantize(point: Tuple[float, float, float]) -> Tuple[float, float, float]:
-    return (
-        round(float(point[0]), 4),
-        round(float(point[1]), 4),
-        round(float(point[2]), 4),
-    )
+# ── STL analysis (delegates to mesh_3mf) ────────────────────────────────────
 
 
 def analyze_stl(data: bytes) -> Dict[str, Any]:
     """Parse binary or ASCII STL bytes and compute bbox, volume, and topology."""
-    if not isinstance(data, (bytes, bytearray)):
-        raise ValueError("invalid_stl")
-    raw = bytes(data)
-    if not raw:
-        raise ValueError("empty_stl")
-    triangles = _parse_binary_stl(raw)
-    if triangles is None:
-        triangles = _parse_ascii_stl(raw)
-    if triangles is None:
-        triangles = _parse_binary_stl(raw, strict_size=False)
-        if triangles is None:
-            raise ValueError("invalid_stl")
-    if not triangles:
-        raise ValueError("empty_stl")
-
-    min_v = [math.inf, math.inf, math.inf]
-    max_v = [-math.inf, -math.inf, -math.inf]
-    volume_sum = 0.0
-    directed: Dict[Tuple[Tuple[float, float, float], Tuple[float, float, float]], int] = {}
-
-    for tri in triangles:
-        a, b, c = tri
-        for p in tri:
-            for axis in range(3):
-                value = float(p[axis])
-                if value < min_v[axis]:
-                    min_v[axis] = value
-                if value > max_v[axis]:
-                    max_v[axis] = value
-        volume_sum += (
-            a[0] * (b[1] * c[2] - b[2] * c[1])
-            - a[1] * (b[0] * c[2] - b[2] * c[0])
-            + a[2] * (b[0] * c[1] - b[1] * c[0])
-        ) / 6.0
-        qa, qb, qc = _quantize(a), _quantize(b), _quantize(c)
-        for edge in ((qa, qb), (qb, qc), (qc, qa)):
-            directed[edge] = directed.get(edge, 0) + 1
-
-    watertight = bool(directed) and all(
-        count == 1 and directed.get((edge[1], edge[0]), 0) == 1
-        for edge, count in directed.items()
-    )
-    size = [max_v[i] - min_v[i] for i in range(3)]
-    return {
-        "bbox": {
-            "min": [round(v, 6) for v in min_v],
-            "max": [round(v, 6) for v in max_v],
-            "size": [round(v, 6) for v in size],
-        },
-        "volume": abs(volume_sum),
-        "triangles": len(triangles),
-        "watertight": watertight,
-    }
+    return mesh_3mf.analyze_mesh(bytes(data), "stl")
 
 
-# ── Design discovery and model resolution ─────────────────────────────────
+# ── File helpers ────────────────────────────────────────────────────────────
 
 
 def _read_text_exact(path: Path) -> str:
@@ -329,6 +174,26 @@ def _atomic_write_text(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_path, path)
@@ -649,6 +514,57 @@ def _encode_stl_base64(data: bytes, **extra: Any) -> str:
     return base64.b64encode(data).decode("ascii")
 
 
+# ── Cached render metadata ──────────────────────────────────────────────────
+
+
+def _default_render_metadata() -> Dict[str, Any]:
+    return {
+        "preview_parts": [],
+        "palette": [],
+        "monochrome": True,
+        "plates": None,
+        "warnings": [],
+        "echo": [],
+        "solid_regions": [],
+    }
+
+
+def _public_render_metadata(metadata: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    source = metadata if isinstance(metadata, Mapping) else {}
+    defaults = _default_render_metadata()
+    return {
+        "preview_parts": copy.deepcopy(source.get("preview_parts", defaults["preview_parts"])),
+        "palette": copy.deepcopy(source.get("palette", defaults["palette"])),
+        "monochrome": bool(source.get("monochrome", defaults["monochrome"])),
+        "plates": copy.deepcopy(source.get("plates", defaults["plates"])),
+        "warnings": copy.deepcopy(source.get("warnings", defaults["warnings"])),
+        "echo": copy.deepcopy(source.get("echo", defaults["echo"])),
+    }
+
+
+_METADATA_LOCK = threading.Lock()
+_RENDER_METADATA: Dict[Tuple[str, str], Dict[str, Any]] = {}
+
+
+def _store_render_metadata(path: Path, etag: str, metadata: Mapping[str, Any]) -> None:
+    key = (str(Path(path).resolve()), str(etag))
+    with _METADATA_LOCK:
+        _RENDER_METADATA[key] = copy.deepcopy(dict(metadata))
+
+
+def _load_render_metadata(info: Mapping[str, Any]) -> Dict[str, Any]:
+    path = info.get("path")
+    etag = info.get("etag")
+    if path is None or not etag:
+        return _default_render_metadata()
+    key = (str(Path(path).resolve()), str(etag))
+    with _METADATA_LOCK:
+        stored = _RENDER_METADATA.get(key)
+        if stored is not None:
+            return copy.deepcopy(stored)
+    return _default_render_metadata()
+
+
 def model_json(name: str, auto_render: bool = False) -> Dict[str, Any]:
     try:
         info = resolve_model(name, with_metrics=False)
@@ -683,6 +599,7 @@ def model_json(name: str, auto_render: bool = False) -> Dict[str, Any]:
             "backend": preview["backend"],
         }
         payload.update(_metrics_payload(metrics))
+        payload.update(_public_render_metadata(preview))
         return payload
 
     if info["size"] > MAX_JSON_MODEL_BYTES:
@@ -709,7 +626,21 @@ def model_json(name: str, auto_render: bool = False) -> Dict[str, Any]:
         "stl_base64": stl_b64,
     }
     payload.update(_metrics_payload(metrics))
+    payload.update(_public_render_metadata(_load_render_metadata(info)))
     return payload
+
+
+def _native_design_params(runner: Any, scad_path: Path, scad: str) -> Optional[Dict[str, Any]]:
+    try:
+        exporter = getattr(runner, "export_params", None)
+        if callable(exporter):
+            result = exporter(scad_path, scad)
+            if isinstance(result, dict):
+                return result
+            return None
+        return openscad_engine.export_params(scad_path, scad)
+    except Exception:
+        return None
 
 
 def get_design_info(name: str) -> Dict[str, Any]:
@@ -718,7 +649,17 @@ def get_design_info(name: str) -> Dict[str, Any]:
     if scad_path is None or not scad_path.is_file():
         raise DesignStoreError(404, "no_source", f"No .scad source found for design '{name}'.")
     scad = _read_text_exact(scad_path)
-    parsed = scad_parser.parse_parameters(scad)
+    native_param_json = None
+    if has_openscad():
+        try:
+            runner = get_runner()
+            native_param_json = _native_design_params(runner, scad_path, scad)
+        except Exception:
+            native_param_json = None
+    if native_param_json is not None:
+        parsed = scad_parser.merge_customizer_params(native_param_json, scad)
+    else:
+        parsed = scad_parser.parse_parameters(scad)
     meta = model_meta(name)
     return {
         "ok": True,
@@ -732,216 +673,11 @@ def get_design_info(name: str) -> Dict[str, Any]:
     }
 
 
-# ── OpenSCAD runner ─────────────────────────────────────────────────────────
-
-
-def _render_timeout() -> float:
-    raw = os.environ.get("OPENSCAD_RENDER_TIMEOUT", "").strip()
-    if raw:
-        try:
-            value = float(raw)
-            if value > 0 and math.isfinite(value):
-                return value
-        except ValueError:
-            pass
-    return float(DEFAULT_RENDER_TIMEOUT)
-
-
-def _validate_param_overrides(params: Any) -> Dict[str, Any]:
-    if params is None:
-        return {}
-    if not isinstance(params, Mapping):
-        raise InvalidParamsError("params must be a JSON object.")
-    if len(params) > MAX_PARAM_OVERRIDES:
-        raise DesignStoreError(
-            413,
-            "params_too_large",
-            f"Too many parameter overrides (max {MAX_PARAM_OVERRIDES}).",
-        )
-    cleaned: Dict[str, Any] = {}
-    total_bytes = 0
-    for key, value in params.items():
-        if not isinstance(key, str) or not PARAM_KEY_RE.fullmatch(key):
-            raise InvalidParamsError(f"Invalid parameter name: {key!r}")
-        if isinstance(value, bool):
-            cleaned[key] = value
-        elif isinstance(value, int):
-            cleaned[key] = value
-        elif isinstance(value, float):
-            if not math.isfinite(value):
-                raise InvalidParamsError(f"Parameter '{key}' must be finite.")
-            cleaned[key] = value
-        elif isinstance(value, str):
-            if len(value) > MAX_PARAM_STRING_CHARS:
-                raise DesignStoreError(
-                    413,
-                    "params_too_large",
-                    f"Parameter '{key}' exceeds the {MAX_PARAM_STRING_CHARS}-character limit.",
-                )
-            cleaned[key] = value
-        else:
-            raise InvalidParamsError(f"Unsupported value for parameter '{key}'.")
-        try:
-            serialized = scad_parser.serialize_value(cleaned[key])
-        except ValueError as exc:
-            raise InvalidParamsError(str(exc))
-        total_bytes += len(f"{key}={serialized}".encode("utf-8"))
-        if total_bytes > MAX_PARAM_TOTAL_BYTES:
-            raise DesignStoreError(
-                413,
-                "params_too_large",
-                "Parameter overrides exceed the 64 KB limit.",
-            )
-    return cleaned
-
-
-_MANIFOLD_LOCK = threading.Lock()
-_MANIFOLD_CACHE: Dict[str, bool] = {}
-
-
-class OpenScadRunner:
-    """Safe OpenSCAD CLI adapter (shell=False, validated -D expressions)."""
-
-    def __init__(self, binary: Optional[str] = None, timeout: Optional[float] = None) -> None:
-        self._binary_arg = binary
-        self.timeout = float(timeout) if timeout is not None else _render_timeout()
-
-    def binary(self) -> Optional[str]:
-        if self._binary_arg is not None:
-            candidate = Path(self._binary_arg).expanduser()
-            if candidate.is_file() and os.access(str(candidate), os.X_OK):
-                return str(candidate)
-            return None
-        return resolve_openscad_binary()
-
-    def require_binary(self) -> str:
-        binary = self.binary()
-        if not binary:
-            raise OpenScadNotFoundError()
-        return binary
-
-    def supports_manifold(self, binary: Optional[str] = None) -> bool:
-        binary = binary or self.require_binary()
-        with _MANIFOLD_LOCK:
-            if binary in _MANIFOLD_CACHE:
-                return _MANIFOLD_CACHE[binary]
-        supported = False
-        try:
-            probe_timeout = max(0.2, min(5.0, self.timeout))
-            proc = subprocess.run(
-                [binary, "--help"],
-                capture_output=True,
-                text=True,
-                timeout=probe_timeout,
-                shell=False,
-            )
-            output = (proc.stdout or "") + "\n" + (proc.stderr or "")
-            supported = "manifold" in output.lower()
-        except Exception:
-            supported = False
-        with _MANIFOLD_LOCK:
-            _MANIFOLD_CACHE[binary] = supported
-        return supported
-
-    def render_file(
-        self,
-        scad_path: Path,
-        out_stl: Path,
-        params: Optional[Mapping[str, Any]] = None,
-    ) -> Dict[str, Any]:
-        binary = self.require_binary()
-        validated = _validate_param_overrides(params)
-        scad_path = Path(scad_path)
-        out_stl = Path(out_stl)
-        if not scad_path.is_file():
-            raise DesignStoreError(404, "no_source", "The .scad source file was not found.")
-        out_stl.parent.mkdir(parents=True, exist_ok=True)
-        backend_manifold = self.supports_manifold(binary)
-        command: List[str] = [binary]
-        if backend_manifold:
-            command.append("--backend=Manifold")
-        command.extend(["-o", str(out_stl)])
-        for key, value in validated.items():
-            try:
-                serialized = scad_parser.serialize_value(value)
-            except ValueError as exc:
-                raise InvalidParamsError(str(exc))
-            command.extend(["-D", f"{key}={serialized}"])
-        command.append(str(scad_path))
-
-        started = time.perf_counter()
-        popen_kwargs: Dict[str, Any] = {
-            "stdout": subprocess.PIPE,
-            "stderr": subprocess.PIPE,
-            "text": True,
-            "shell": False,
-            "cwd": str(scad_path.parent),
-        }
-        if os.name == "posix":
-            popen_kwargs["start_new_session"] = True
-        else:
-            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        try:
-            proc = subprocess.Popen(command, **popen_kwargs)
-        except (FileNotFoundError, PermissionError) as exc:
-            try:
-                out_stl.unlink(missing_ok=True)
-            except OSError:
-                pass
-            raise OpenScadNotFoundError(
-                f"Unable to start OpenSCAD: {exc.strerror or exc}"
-            )
-        except OSError as exc:
-            try:
-                out_stl.unlink(missing_ok=True)
-            except OSError:
-                pass
-            raise RenderFailedError(
-                f"Unable to run OpenSCAD: {exc.strerror or exc}"
-            )
-        try:
-            stdout_raw, stderr_raw = proc.communicate(timeout=self.timeout)
-        except subprocess.TimeoutExpired:
-            try:
-                if os.name == "posix":
-                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-                else:
-                    proc.kill()
-            except Exception:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
-            try:
-                proc.communicate(timeout=2)
-            except Exception:
-                pass
-            try:
-                out_stl.unlink(missing_ok=True)
-            except OSError:
-                pass
-            raise RenderTimeoutError(self.timeout)
-        elapsed_ms = int((time.perf_counter() - started) * 1000)
-        stderr = (stderr_raw or "").strip()
-        stdout = (stdout_raw or "").strip()
-        ok_file = out_stl.is_file() and out_stl.stat().st_size > 0
-        if proc.returncode != 0 or not ok_file:
-            try:
-                out_stl.unlink(missing_ok=True)
-            except OSError:
-                pass
-            message = stderr or stdout or f"OpenSCAD exited with status {proc.returncode}."
-            if len(message) > 4000:
-                message = message[:4000].rstrip() + "…"
-            raise RenderFailedError(message)
-        return {
-            "elapsed_ms": elapsed_ms,
-            "backend": "manifold" if backend_manifold else "default",
-        }
+# ── OpenSCAD runner access ──────────────────────────────────────────────────
 
 
 def get_runner() -> OpenScadRunner:
-    return OpenScadRunner()
+    return OpenScadRunner(binary=resolve_openscad_binary())
 
 
 # ── Per-design locks and preview render storage ────────────────────────────
@@ -1043,11 +779,208 @@ def read_preview(token: str) -> bytes:
     return path.read_bytes()
 
 
+# ── Rendering helpers ───────────────────────────────────────────────────────
+
+
+def _accepts_kwarg(callable_obj: Any, name: str) -> bool:
+    try:
+        signature = inspect.signature(callable_obj)
+    except (TypeError, ValueError):
+        return False
+    for parameter in signature.parameters.values():
+        if parameter.kind == inspect.Parameter.VAR_KEYWORD:
+            return True
+        if parameter.name == name:
+            return True
+    return False
+
+
+def _runner_capabilities(runner: Any) -> Dict[str, bool]:
+    caps_method = getattr(runner, "capabilities", None)
+    if callable(caps_method):
+        try:
+            caps = caps_method()
+            if isinstance(caps, Mapping):
+                return {str(key): bool(value) for key, value in caps.items()}
+        except Exception:
+            pass
+    attr = getattr(runner, "export_3mf", None)
+    if isinstance(attr, bool):
+        return {"export_3mf": attr}
+    return {}
+
+
+def _runner_prefers_3mf(runner: Any) -> bool:
+    caps = _runner_capabilities(runner)
+    if "export_3mf" in caps:
+        return bool(caps["export_3mf"])
+    render = getattr(runner, "render_file", None)
+    if render is None:
+        return False
+    return _accepts_kwarg(render, "fmt")
+
+
+def _invoke_runner_render(
+    runner: Any,
+    scad_path: Path,
+    out_path: Path,
+    params: Mapping[str, Any],
+    *,
+    fmt: Optional[str] = None,
+    cancel_event: Optional[threading.Event] = None,
+) -> Dict[str, Any]:
+    render = runner.render_file
+    kwargs: Dict[str, Any] = {}
+    if fmt is not None and _accepts_kwarg(render, "fmt"):
+        kwargs["fmt"] = fmt
+    if cancel_event is not None and _accepts_kwarg(render, "cancel_event"):
+        kwargs["cancel_event"] = cancel_event
+    result = render(scad_path, out_path, params, **kwargs)
+    normalized = dict(result) if isinstance(result, Mapping) else {}
+    normalized.setdefault("elapsed_ms", 0)
+    normalized.setdefault("backend", "default")
+    normalized.setdefault("warnings", [])
+    normalized.setdefault("echo", [])
+    return normalized
+
+
+def _parse_render_markers(render_info: Mapping[str, Any]) -> Dict[str, Any]:
+    echoes = list(render_info.get("echo") or [])
+    warnings = list(render_info.get("warnings") or [])
+    try:
+        return mesh_3mf.parse_slicer_markers(echoes)
+    except ValueError as exc:
+        raise RenderFailedError(
+            f"Invalid slicer marker: {exc}",
+            warnings=warnings,
+            echo=echoes,
+        )
+
+
+def _render_any(
+    runner: Any,
+    scad_path: Path,
+    target_stl_path: Path,
+    params: Mapping[str, Any],
+    *,
+    source_text: Optional[str],
+    cancel_event: Optional[threading.Event] = None,
+) -> Dict[str, Any]:
+    target_stl_path = Path(target_stl_path)
+    target_stl_path.parent.mkdir(parents=True, exist_ok=True)
+    source = source_text if isinstance(source_text, str) else ""
+    source_has_color = scad_parser.source_has_explicit_color(source)
+
+    if _runner_prefers_3mf(runner):
+        if cancel_event is not None and cancel_event.is_set():
+            raise RenderSupersededError()
+        tmp_3mf = target_stl_path.parent / f".render-{secrets.token_hex(8)}.3mf"
+        try:
+            try:
+                render_info = _invoke_runner_render(
+                    runner,
+                    scad_path,
+                    tmp_3mf,
+                    params,
+                    fmt="3mf",
+                    cancel_event=cancel_event,
+                )
+                data_3mf = tmp_3mf.read_bytes() if tmp_3mf.is_file() else b""
+            except RenderFailedError:
+                render_info = None
+                data_3mf = b""
+            if render_info is not None and data_3mf[:2] == b"PK":
+                try:
+                    unpacked = mesh_3mf.unpack_3mf(
+                        data_3mf, source_has_color=source_has_color
+                    )
+                except ValueError:
+                    unpacked = None
+                if unpacked is not None:
+                    stl_bytes = mesh_3mf.mesh_to_binary_stl(unpacked["mesh"])
+                    metrics = {
+                        "bbox": unpacked["bbox"],
+                        "volume": unpacked["volume"],
+                        "triangles": unpacked["triangles"],
+                        "watertight": unpacked["watertight"],
+                    }
+                    markers = _parse_render_markers(render_info)
+                    metadata = {
+                        "preview_parts": unpacked["preview_parts"],
+                        "palette": unpacked["palette"],
+                        "monochrome": unpacked["monochrome"],
+                        "plates": markers["plates"],
+                        "warnings": list(render_info.get("warnings") or []),
+                        "echo": markers["user_echo"],
+                        "solid_regions": markers["solid_regions"],
+                    }
+                    render_info.setdefault("fmt", "3mf")
+                    _atomic_write_bytes(target_stl_path, stl_bytes)
+                    return {
+                        "stl": stl_bytes,
+                        "metrics": metrics,
+                        "render_info": render_info,
+                        "metadata": metadata,
+                        "mesh": unpacked["mesh"],
+                    }
+        finally:
+            try:
+                tmp_3mf.unlink(missing_ok=True)
+            except OSError:
+                pass
+        if cancel_event is not None and cancel_event.is_set():
+            raise RenderSupersededError()
+
+    render_info = _invoke_runner_render(
+        runner,
+        scad_path,
+        target_stl_path,
+        params,
+        fmt=None,
+        cancel_event=cancel_event,
+    )
+    try:
+        data = target_stl_path.read_bytes()
+    except OSError:
+        data = b""
+    try:
+        metrics = mesh_3mf.analyze_mesh(data, "stl")
+    except ValueError:
+        raise RenderFailedError(
+            "OpenSCAD produced an unreadable STL.",
+            warnings=list(render_info.get("warnings") or []),
+            echo=list(render_info.get("echo") or []),
+        )
+    markers = _parse_render_markers(render_info)
+    render_info.setdefault("fmt", "stl")
+    try:
+        mesh = mesh_3mf.read_stl(data)
+    except ValueError:
+        mesh = {"verts": [], "tris": [], "colors": []}
+    metadata = {
+        "preview_parts": [],
+        "palette": [],
+        "monochrome": True,
+        "plates": markers["plates"],
+        "warnings": list(render_info.get("warnings") or []),
+        "echo": markers["user_echo"],
+        "solid_regions": markers["solid_regions"],
+    }
+    return {
+        "stl": data,
+        "metrics": metrics,
+        "render_info": render_info,
+        "metadata": metadata,
+        "mesh": mesh,
+    }
+
+
 def _preview_payload(
     token: str,
     data: bytes,
     metrics: Dict[str, Any],
     render_info: Dict[str, Any],
+    metadata: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     stl_b64 = _encode_stl_base64(data)
     payload = {
@@ -1059,10 +992,11 @@ def _preview_payload(
         "token": token,
     }
     payload.update(_metrics_payload(metrics))
+    payload.update(_public_render_metadata(metadata))
     return payload
 
 
-# ── Preview render, save, and source save ──────────────────────────────────
+# ── Preview render, commit, save, source ───────────────────────────────────
 
 
 def render_preview(name: str, params: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
@@ -1072,25 +1006,43 @@ def render_preview(name: str, params: Optional[Mapping[str, Any]] = None) -> Dic
     scad_path = ctx["scad_path"]
     if scad_path is None or not scad_path.is_file():
         raise DesignStoreError(404, "no_source", f"No .scad source found for design '{name}'.")
+    source_text = _read_text_exact(scad_path)
+    preview_token = openscad_engine.begin_preview(name)
     lock = _design_lock(name, ctx["root"])
-    with lock:
-        token, out_path = _allocate_preview_path()
-        try:
-            runner = get_runner()
-            render_info = runner.render_file(scad_path, out_path, cleaned)
+    try:
+        if not openscad_engine.is_preview_current(name, preview_token):
+            raise RenderSupersededError()
+        with lock:
+            if not openscad_engine.is_preview_current(name, preview_token):
+                raise RenderSupersededError()
+            cancel_event = openscad_engine.preview_cancel_event(name, preview_token)
+            token, out_path = _allocate_preview_path()
             try:
-                data = out_path.read_bytes()
-                metrics = analyze_stl(data)
-            except ValueError:
-                raise RenderFailedError("OpenSCAD produced an unreadable STL.")
-            _prune_previews(keep_token=token)
-            return _preview_payload(token, data, metrics, render_info)
-        except BaseException:
-            try:
-                out_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-            raise
+                runner = get_runner()
+                result = _render_any(
+                    runner,
+                    scad_path,
+                    out_path,
+                    cleaned,
+                    source_text=source_text,
+                    cancel_event=cancel_event,
+                )
+                _prune_previews(keep_token=token)
+                return _preview_payload(
+                    token,
+                    result["stl"],
+                    result["metrics"],
+                    result["render_info"],
+                    result["metadata"],
+                )
+            except BaseException:
+                try:
+                    out_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+    finally:
+        openscad_engine.finish_preview(name, preview_token)
 
 
 def _save_response(
@@ -1100,9 +1052,16 @@ def _save_response(
     metrics: Dict[str, Any],
     render_info: Dict[str, Any],
     meta: Dict[str, Any],
+    metadata: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     params_public = scad_parser.public_parameters(scad_parser.parse_parameters(source))
-    stl_b64 = _encode_stl_base64(data, scad_saved=True, params=params_public)
+    meta_view = metadata if isinstance(metadata, Mapping) else _default_render_metadata()
+    try:
+        stl_b64 = _encode_stl_base64(data, scad_saved=True, params=params_public)
+    except DesignStoreError as exc:
+        exc.extra.setdefault("warnings", copy.deepcopy(meta_view.get("warnings", [])))
+        exc.extra.setdefault("echo", copy.deepcopy(meta_view.get("echo", [])))
+        raise
     payload = {
         "ok": True,
         "design": name,
@@ -1115,32 +1074,148 @@ def _save_response(
         "model_meta": meta,
     }
     payload.update(_metrics_payload(metrics))
+    payload.update(_public_render_metadata(meta_view))
     return payload
 
 
-def _render_and_promote(
+def _render_and_promote_full(
     name: str,
     ctx: Dict[str, Any],
-    runner: OpenScadRunner,
-) -> Tuple[bytes, Dict[str, Any], Dict[str, Any]]:
+    runner: Any,
+    *,
+    source_text: Optional[str] = None,
+    params: Optional[Mapping[str, Any]] = None,
+) -> Tuple[bytes, Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
     exports_dir = ctx["design_dir"] / "exports"
     exports_dir.mkdir(parents=True, exist_ok=True)
     tmp_stl = exports_dir / f".render-{secrets.token_hex(8)}.stl"
+    scad_path = ctx["scad_path"]
+    if source_text is None:
+        source_text = _read_text_exact(scad_path) if scad_path and scad_path.is_file() else ""
     try:
-        render_info = runner.render_file(ctx["scad_path"], tmp_stl, {})
+        result = _render_any(
+            runner,
+            scad_path,
+            tmp_stl,
+            params or {},
+            source_text=source_text,
+        )
+        export_path = exports_dir / f"{name}.stl"
+        os.replace(tmp_stl, export_path)
+        data = result["stl"]
+        metrics = result["metrics"]
+        render_info = result["render_info"]
+        metadata = result["metadata"]
         try:
-            data = tmp_stl.read_bytes()
-            metrics = analyze_stl(data)
-        except ValueError:
-            raise RenderFailedError("OpenSCAD produced an unreadable STL.")
-        os.replace(tmp_stl, exports_dir / f"{name}.stl")
-        return data, metrics, render_info
+            etag = _etag_for_file(export_path)
+            _store_render_metadata(export_path, etag, metadata)
+        except OSError:
+            pass
+        return data, metrics, render_info, metadata
     except BaseException:
         try:
             tmp_stl.unlink(missing_ok=True)
         except OSError:
             pass
         raise
+
+
+def _render_and_promote(
+    name: str,
+    ctx: Dict[str, Any],
+    runner: Any,
+) -> Tuple[bytes, Dict[str, Any], Dict[str, Any]]:
+    data, metrics, render_info, _metadata = _render_and_promote_full(name, ctx, runner)
+    return data, metrics, render_info
+
+
+def _commit_design_source_locked(
+    ctx: Dict[str, Any],
+    scad: str,
+    *,
+    reason: str,
+    auto_snapshot: bool = True,
+    snapshot_tag: str = "viewer-save",
+    snapshot_note: Optional[str] = None,
+    force_snapshot: bool = False,
+) -> Dict[str, Any]:
+    name = ctx["name"]
+    root = ctx["root"]
+    design_dir = ctx["design_dir"]
+    scad_path = ctx["scad_path"]
+    if design_dir is None or scad_path is None:
+        raise DesignStoreError(400, "readonly_design", "Design source is not writable.")
+    previous_source = _read_text_exact(scad_path) if scad_path.is_file() else None
+    if auto_snapshot and previous_source is not None:
+        versions_dir = design_dir / "versions"
+        note = snapshot_note or f"Auto-snapshot before {reason}"
+        if force_snapshot:
+            _snapshot_current_version_if_needed(
+                ctx, previous_source, source_tag=snapshot_tag, note=note
+            )
+        elif versions_dir.exists() or versions_dir.is_symlink():
+            safe_versions = _ensure_within(versions_dir, root)
+            if safe_versions.is_dir():
+                _snapshot_current_version_if_needed(
+                    ctx, previous_source, source_tag=snapshot_tag, note=note
+                )
+    _atomic_write_text(scad_path, scad)
+    public_params = scad_parser.public_parameters(scad_parser.parse_parameters(scad))
+    try:
+        data, metrics, render_info, metadata = _render_and_promote_full(
+            name,
+            ctx,
+            get_runner(),
+            source_text=scad,
+        )
+    except DesignStoreError as exc:
+        exc.extra.setdefault("scad_saved", True)
+        exc.extra.setdefault("params", public_params)
+        exc.extra.setdefault("warnings", list(exc.extra.get("warnings", [])))
+        exc.extra.setdefault("echo", list(exc.extra.get("echo", [])))
+        raise
+    meta = model_meta(name)
+    version_data = _list_versions_unlocked(ctx)
+    payload = _save_response(name, scad, data, metrics, render_info, meta, metadata)
+    payload["versions"] = version_data["versions"]
+    payload["current_version"] = version_data["current_version"]
+    return payload
+
+
+def commit_design_source(
+    ctx: Dict[str, Any],
+    scad: Any,
+    *,
+    reason: str,
+    auto_snapshot: bool = True,
+    snapshot_tag: str = "viewer-save",
+    snapshot_note: Optional[str] = None,
+    force_snapshot: bool = False,
+) -> Dict[str, Any]:
+    """Atomically snapshot, write source, render once, and promote the export."""
+    if not isinstance(scad, str):
+        raise DesignStoreError(400, "invalid_source", "Source must be a UTF-8 string.")
+    if "\x00" in scad:
+        raise DesignStoreError(400, "invalid_source", "Source must not contain NUL bytes.")
+    try:
+        encoded = scad.encode("utf-8")
+    except UnicodeEncodeError:
+        raise DesignStoreError(400, "invalid_source", "Source must be valid UTF-8 text.")
+    if len(encoded) > MAX_SOURCE_BYTES:
+        raise DesignStoreError(413, "source_too_large", "Source exceeds the 512 KB limit.")
+    name = ctx["name"]
+    root = ctx["root"]
+    lock = _design_lock(name, root)
+    with lock:
+        return _commit_design_source_locked(
+            ctx,
+            scad,
+            reason=reason,
+            auto_snapshot=auto_snapshot,
+            snapshot_tag=snapshot_tag,
+            snapshot_note=snapshot_note,
+            force_snapshot=force_snapshot,
+        )
 
 
 def save_design(name: str, params: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
@@ -1156,30 +1231,13 @@ def save_design(name: str, params: Optional[Mapping[str, Any]] = None) -> Dict[s
             updated_source, _changed = scad_parser.rewrite_parameters(source, cleaned)
         except (ValueError, TypeError) as exc:
             raise InvalidParamsError(str(exc))
-        versions_dir = ctx["design_dir"] / "versions"
-        if versions_dir.exists() or versions_dir.is_symlink():
-            safe_versions = _ensure_within(versions_dir, root)
-            if safe_versions.is_dir():
-                _snapshot_current_version_if_needed(
-                    ctx,
-                    source,
-                    source_tag="viewer-save",
-                    note="Auto-snapshot before viewer save",
-                )
-        _atomic_write_text(scad_path, updated_source)
-        public_params = scad_parser.public_parameters(scad_parser.parse_parameters(updated_source))
-        try:
-            data, metrics, render_info = _render_and_promote(name, ctx, get_runner())
-        except DesignStoreError as exc:
-            exc.extra.setdefault("scad_saved", True)
-            exc.extra.setdefault("params", public_params)
-            raise
-        meta = model_meta(name)
-        version_data = _list_versions_unlocked(ctx)
-        payload = _save_response(name, updated_source, data, metrics, render_info, meta)
-        payload["versions"] = version_data["versions"]
-        payload["current_version"] = version_data["current_version"]
-        return payload
+        return _commit_design_source_locked(
+            ctx,
+            updated_source,
+            reason="viewer save",
+            auto_snapshot=True,
+            snapshot_tag="viewer-save",
+        )
 
 
 def save_source(name: str, scad: Any) -> Dict[str, Any]:
@@ -1199,31 +1257,13 @@ def save_source(name: str, scad: Any) -> Dict[str, Any]:
     root = ctx["root"]
     lock = _design_lock(name, root)
     with lock:
-        previous_source = _read_text_exact(scad_path)
-        versions_dir = ctx["design_dir"] / "versions"
-        if versions_dir.exists() or versions_dir.is_symlink():
-            safe_versions = _ensure_within(versions_dir, root)
-            if safe_versions.is_dir():
-                _snapshot_current_version_if_needed(
-                    ctx,
-                    previous_source,
-                    source_tag="viewer-save",
-                    note="Auto-snapshot before viewer save",
-                )
-        _atomic_write_text(scad_path, scad)
-        public_params = scad_parser.public_parameters(scad_parser.parse_parameters(scad))
-        try:
-            data, metrics, render_info = _render_and_promote(name, ctx, get_runner())
-        except DesignStoreError as exc:
-            exc.extra.setdefault("scad_saved", True)
-            exc.extra.setdefault("params", public_params)
-            raise
-        meta = model_meta(name)
-        version_data = _list_versions_unlocked(ctx)
-        payload = _save_response(name, scad, data, metrics, render_info, meta)
-        payload["versions"] = version_data["versions"]
-        payload["current_version"] = version_data["current_version"]
-        return payload
+        return _commit_design_source_locked(
+            ctx,
+            scad,
+            reason="viewer save",
+            auto_snapshot=True,
+            snapshot_tag="viewer-save",
+        )
 
 
 # ── Design version history ──────────────────────────────────────────────────
@@ -1350,6 +1390,14 @@ def list_versions(name: str) -> Dict[str, Any]:
     }
 
 
+def _utc_now_iso() -> str:
+    return (
+        datetime.now(timezone.utc)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z")
+    )
+
+
 def _snapshot_current_version_if_needed(
     ctx: Dict[str, Any],
     current_source: str,
@@ -1428,34 +1476,51 @@ def preview_version(name: str, version_id: Any) -> Dict[str, Any]:
             404, "version_not_found", f"Version '{cleaned_version}' was not found."
         )
     lock = _design_lock(name, root)
-    with lock:
-        scad = _read_text_exact(snapshot_path)
-        token, out_path = _allocate_preview_path()
-        try:
-            runner = get_runner()
-            render_info = runner.render_file(snapshot_path, out_path, {})
+    preview_token = openscad_engine.begin_preview(name)
+    try:
+        with lock:
+            if not openscad_engine.is_preview_current(name, preview_token):
+                raise RenderSupersededError()
+            scad = _read_text_exact(snapshot_path)
+            cancel_event = openscad_engine.preview_cancel_event(name, preview_token)
+            token, out_path = _allocate_preview_path()
             try:
-                data = out_path.read_bytes()
-                metrics = analyze_stl(data)
-            except ValueError:
-                raise RenderFailedError("OpenSCAD produced an unreadable STL.")
-            _prune_previews(keep_token=token)
-            payload = _preview_payload(token, data, metrics, render_info)
-            payload.update(
-                {
-                    "design": name,
-                    "version": cleaned_version,
-                    "scad": scad,
-                    "params": scad_parser.public_parameters(scad_parser.parse_parameters(scad)),
-                }
-            )
-            return payload
-        except BaseException:
-            try:
-                out_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-            raise
+                runner = get_runner()
+                result = _render_any(
+                    runner,
+                    snapshot_path,
+                    out_path,
+                    {},
+                    source_text=scad,
+                    cancel_event=cancel_event,
+                )
+                _prune_previews(keep_token=token)
+                payload = _preview_payload(
+                    token,
+                    result["stl"],
+                    result["metrics"],
+                    result["render_info"],
+                    result["metadata"],
+                )
+                payload.update(
+                    {
+                        "design": name,
+                        "version": cleaned_version,
+                        "scad": scad,
+                        "params": scad_parser.public_parameters(
+                            scad_parser.parse_parameters(scad)
+                        ),
+                    }
+                )
+                return payload
+            except BaseException:
+                try:
+                    out_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+    finally:
+        openscad_engine.finish_preview(name, preview_token)
 
 
 def restore_version(name: str, version_id: Any) -> Dict[str, Any]:
@@ -1471,40 +1536,21 @@ def restore_version(name: str, version_id: Any) -> Dict[str, Any]:
         )
     lock = _design_lock(name, root)
     with lock:
-        current_source = _read_text_exact(ctx["scad_path"])
-        _snapshot_current_version_if_needed(
-            ctx,
-            current_source,
-            source_tag="viewer-backup",
-            note=f"Auto-backup before restoring {cleaned_version}",
-        )
         target_source = _read_text_exact(snapshot_path)
-        _atomic_write_text(ctx["scad_path"], target_source)
-        public_params = scad_parser.public_parameters(scad_parser.parse_parameters(target_source))
-        try:
-            data, metrics, render_info = _render_and_promote(name, ctx, get_runner())
-        except DesignStoreError as exc:
-            exc.extra.setdefault("scad_saved", True)
-            exc.extra.setdefault("params", public_params)
-            raise
-        meta = model_meta(name)
-        version_data = _list_versions_unlocked(ctx)
-        payload = _save_response(name, target_source, data, metrics, render_info, meta)
+        payload = _commit_design_source_locked(
+            ctx,
+            target_source,
+            reason="restore",
+            auto_snapshot=True,
+            snapshot_tag="viewer-backup",
+            snapshot_note=f"Auto-backup before restoring {cleaned_version}",
+            force_snapshot=True,
+        )
         payload["restored_version"] = cleaned_version
-        payload["versions"] = version_data["versions"]
-        payload["current_version"] = version_data["current_version"]
         return payload
 
 
 # ── Pin notes ───────────────────────────────────────────────────────────────
-
-
-def _utc_now_iso() -> str:
-    return (
-        datetime.now(timezone.utc)
-        .isoformat(timespec="milliseconds")
-        .replace("+00:00", "Z")
-    )
 
 
 def _notes_path(ctx: Dict[str, Any]) -> Path:
@@ -1513,6 +1559,19 @@ def _notes_path(ctx: Dict[str, Any]) -> Path:
         raise DesignStoreError(404, "design_not_found", "Design notes path is unavailable.")
     root = ctx["root"]
     return _ensure_within(design_dir / "notes.json", root)
+
+
+def _normalize_notes(notes: List[Any]) -> List[Any]:
+    normalized: List[Any] = []
+    for item in notes:
+        if isinstance(item, dict):
+            entry = dict(item)
+            done = entry.get("done", False)
+            entry["done"] = done if isinstance(done, bool) else False
+            normalized.append(entry)
+        else:
+            normalized.append(item)
+    return normalized
 
 
 def _read_notes_file(path: Path) -> List[Any]:
@@ -1542,7 +1601,7 @@ def _read_notes_file(path: Path) -> List[Any]:
         raise DesignStoreError(
             422, "invalid_notes", "The design's notes.json must contain a JSON array."
         )
-    return data
+    return _normalize_notes(data)
 
 
 def _write_notes_file(path: Path, notes: List[Any]) -> None:
@@ -1650,11 +1709,47 @@ def add_note(name: str, payload: Any) -> Dict[str, Any]:
             "point": point,
             "text": text,
             "author": author,
+            "done": False,
             "created": _utc_now_iso(),
         }
         notes.append(note)
         _write_notes_file(path, notes)
     return {"ok": True, "design": name, "note": note, "notes": notes}
+
+
+def patch_note(name: str, note_id: Any, payload: Any) -> Dict[str, Any]:
+    validate_design_name(name)
+    ctx = _design_context(name)
+    cleaned_id = _validate_note_id(note_id)
+    if ctx["readonly"]:
+        raise DesignStoreError(
+            400,
+            "readonly_design",
+            "Bundled examples are read-only — copy the design into your workspace first.",
+        )
+    if not isinstance(payload, dict):
+        raise DesignStoreError(400, "invalid_note", "A JSON object body is required for a note.")
+    if "done" not in payload:
+        raise DesignStoreError(400, "invalid_note", "Note update must include a boolean 'done' field.")
+    done = payload.get("done")
+    if not isinstance(done, bool):
+        raise DesignStoreError(400, "invalid_note", "Note 'done' must be a boolean.")
+    path = _notes_path(ctx)
+    lock = _design_lock(name, ctx["root"])
+    with lock:
+        notes = _read_notes_file(path)
+        match_index = None
+        for index, item in enumerate(notes):
+            if isinstance(item, dict) and item.get("id") == cleaned_id:
+                match_index = index
+                break
+        if match_index is None:
+            raise DesignStoreError(404, "note_not_found", f"Note '{cleaned_id}' was not found.")
+        updated = dict(notes[match_index])
+        updated["done"] = done
+        notes[match_index] = updated
+        _write_notes_file(path, notes)
+    return {"ok": True, "design": name, "note": updated, "notes": notes}
 
 
 def delete_note(name: str, note_id: Any) -> Dict[str, Any]:
@@ -1682,3 +1777,521 @@ def delete_note(name: str, note_id: Any) -> Dict[str, Any]:
             )
         _write_notes_file(path, remaining)
     return {"ok": True, "design": name, "deleted": cleaned_id, "notes": remaining}
+
+
+# ── Parameter presets ───────────────────────────────────────────────────────
+
+
+def _preset_context(name: str) -> Dict[str, Any]:
+    validate_design_name(name)
+    ctx = _design_context(name)
+    if ctx["readonly"]:
+        raise DesignStoreError(
+            400,
+            "readonly_design",
+            "Bundled examples are read-only — copy the design into your workspace first.",
+        )
+    if ctx["design_dir"] is None:
+        raise DesignStoreError(404, "design_not_found", f"Design '{name}' was not found.")
+    return ctx
+
+
+def _preset_path(ctx: Dict[str, Any]) -> Path:
+    name = ctx["name"]
+    return _ensure_within(ctx["design_dir"] / f"{name}.json", ctx["root"])
+
+
+def list_presets(name: str) -> Dict[str, Any]:
+    ctx = _preset_context(name)
+    path = _preset_path(ctx)
+    lock = _design_lock(name, ctx["root"])
+    with lock:
+        try:
+            presets = scad_parser.read_parameter_sets(path)
+        except ValueError as exc:
+            raise DesignStoreError(422, "invalid_presets", str(exc))
+    return {"ok": True, "design": name, "readonly": False, "presets": presets}
+
+
+def save_preset(name: str, preset_name: Any, params: Any) -> Dict[str, Any]:
+    ctx = _preset_context(name)
+    try:
+        cleaned_name = scad_parser.validate_preset_name(preset_name)
+    except ValueError as exc:
+        raise DesignStoreError(400, "invalid_preset", str(exc))
+    path = _preset_path(ctx)
+    lock = _design_lock(name, ctx["root"])
+    with lock:
+        try:
+            presets = scad_parser.save_parameter_set(path, cleaned_name, params)
+        except ValueError as exc:
+            raise DesignStoreError(400, "invalid_preset", str(exc))
+        except OSError as exc:
+            raise DesignStoreError(
+                500,
+                "preset_write_failed",
+                f"Unable to write parameter presets: {exc.strerror or exc}",
+            )
+    return {
+        "ok": True,
+        "design": name,
+        "preset": cleaned_name,
+        "params": copy.deepcopy(presets.get(cleaned_name, {})),
+        "presets": presets,
+    }
+
+
+def delete_preset(name: str, preset_name: Any) -> Dict[str, Any]:
+    ctx = _preset_context(name)
+    try:
+        cleaned_name = scad_parser.validate_preset_name(preset_name)
+    except ValueError as exc:
+        raise DesignStoreError(400, "invalid_preset", str(exc))
+    path = _preset_path(ctx)
+    lock = _design_lock(name, ctx["root"])
+    with lock:
+        try:
+            presets = scad_parser.delete_parameter_set(path, cleaned_name)
+        except KeyError:
+            raise DesignStoreError(
+                404, "preset_not_found", f"Preset '{cleaned_name}' was not found."
+            )
+        except ValueError as exc:
+            raise DesignStoreError(422, "invalid_presets", str(exc))
+        except OSError as exc:
+            raise DesignStoreError(
+                500,
+                "preset_write_failed",
+                f"Unable to write parameter presets: {exc.strerror or exc}",
+            )
+    return {
+        "ok": True,
+        "design": name,
+        "deleted": cleaned_name,
+        "presets": presets,
+    }
+
+
+# ── Imported mesh designs ───────────────────────────────────────────────────
+
+
+def _import_filename(filename: Any) -> Tuple[str, str]:
+    if (
+        not isinstance(filename, str)
+        or not filename.strip()
+        or "\x00" in filename
+        or "/" in filename
+        or "\\" in filename
+        or ".." in filename
+    ):
+        raise DesignStoreError(400, "invalid_filename", "Invalid mesh filename.")
+    cleaned = filename.strip()
+    suffix = Path(cleaned).suffix.lower()
+    if suffix not in (".stl", ".3mf"):
+        raise DesignStoreError(400, "invalid_filename", "Only .stl and .3mf meshes can be imported.")
+    return cleaned, suffix[1:]
+
+
+def _decode_import_data(data_base64: Any) -> bytes:
+    if not isinstance(data_base64, str):
+        raise DesignStoreError(400, "invalid_base64", "data_base64 must be a base64 string.")
+    compact = "".join(data_base64.split())
+    if not compact:
+        raise DesignStoreError(400, "invalid_base64", "data_base64 must not be empty.")
+    try:
+        data = base64.b64decode(compact, validate=True)
+    except (binascii.Error, ValueError):
+        raise DesignStoreError(400, "invalid_base64", "data_base64 is not valid base64.")
+    if len(data) > MAX_JSON_MODEL_BYTES:
+        raise DesignStoreError(
+            413,
+            "model_too_large",
+            "The imported mesh exceeds the 25 MB transfer limit.",
+        )
+    return data
+
+
+def _import_metadata_from_data(data: bytes, ext: str) -> Tuple[bytes, Dict[str, Any]]:
+    if ext == "3mf":
+        unpacked = mesh_3mf.unpack_3mf(data, source_has_color=True)
+        stl_bytes = mesh_3mf.mesh_to_binary_stl(unpacked["mesh"])
+        metadata = {
+            "preview_parts": unpacked["preview_parts"],
+            "palette": unpacked["palette"],
+            "monochrome": unpacked["monochrome"],
+            "plates": None,
+            "warnings": [],
+            "echo": [],
+            "solid_regions": [],
+        }
+        return stl_bytes, metadata
+    return data, _default_render_metadata()
+
+
+def import_design(name: str, filename: Any, data_base64: Any) -> Dict[str, Any]:
+    validate_design_name(name)
+    _cleaned_filename, ext = _import_filename(filename)
+    data = _decode_import_data(data_base64)
+    root = workspace_root()
+    design_dir = _design_dir(name, root)
+    if design_dir.exists() or design_dir.is_symlink():
+        raise DesignStoreError(
+            409, "design_exists", f"Design '{name}' already exists in the workspace."
+        )
+    try:
+        mesh_3mf.analyze_mesh(data, ext)
+    except ValueError:
+        raise DesignStoreError(422, "invalid_mesh", "The imported mesh could not be parsed.")
+    lock = _design_lock(name, root)
+    with lock:
+        if design_dir.exists() or design_dir.is_symlink():
+            raise DesignStoreError(
+                409, "design_exists", f"Design '{name}' already exists in the workspace."
+            )
+        root.mkdir(parents=True, exist_ok=True)
+        design_dir.mkdir()
+        imported_path = _ensure_within(design_dir / f"imported.{ext}", root)
+        scad = (
+            "scale_percent = 100; // [10:1:400]\n"
+            "turn = 0; // [0:15:345]\n"
+            "on_side = false;\n"
+            'model_color = "#C0C0C0"; // color\n\n'
+            f'color(model_color) rotate([on_side ? 90 : 0, 0, turn]) '
+            f'scale(scale_percent / 100) import("imported.{ext}");\n'
+        )
+        try:
+            _atomic_write_bytes(imported_path, data)
+            _atomic_write_text(design_dir / f"{name}.scad", scad)
+        except OSError as exc:
+            shutil.rmtree(design_dir, ignore_errors=True)
+            raise DesignStoreError(
+                500, "import_failed", f"Unable to create design: {exc.strerror or exc}"
+            )
+        ctx = _design_context(name)
+        try:
+            payload = _commit_design_source_locked(
+                ctx,
+                scad,
+                reason="import",
+                auto_snapshot=False,
+            )
+        except (OpenScadNotFoundError, RenderFailedError) as exc:
+            if isinstance(exc, RenderFailedError) and ext != "3mf":
+                raise
+            exports_dir = design_dir / "exports"
+            exports_dir.mkdir(parents=True, exist_ok=True)
+            export_path = _ensure_within(exports_dir / f"{name}.stl", root)
+            try:
+                stl_bytes, metadata = _import_metadata_from_data(data, ext)
+            except ValueError:
+                raise DesignStoreError(422, "invalid_mesh", "The imported mesh could not be parsed.")
+            _atomic_write_bytes(export_path, stl_bytes)
+            try:
+                metrics = mesh_3mf.analyze_mesh(stl_bytes, "stl")
+            except ValueError:
+                raise RenderFailedError("The imported mesh could not be converted to STL.")
+            try:
+                etag = _etag_for_file(export_path)
+                _store_render_metadata(export_path, etag, metadata)
+            except OSError:
+                pass
+            meta = model_meta(name)
+            render_info = {"elapsed_ms": 0, "backend": "import", "fmt": "import"}
+            payload = _save_response(
+                name, scad, stl_bytes, metrics, render_info, meta, metadata
+            )
+            payload["versions"] = []
+            payload["current_version"] = None
+        summary = _design_entry(name, design_dir, root)
+        payload["design"] = summary
+        payload["name"] = name
+        payload["readonly"] = False
+        payload["source"] = "workspace"
+        return payload
+
+
+# ── Bambu profile listing and 3MF export ────────────────────────────────────
+
+
+def list_bambu_profiles() -> Dict[str, Any]:
+    return bambu_profiles.list_profiles()
+
+
+def _bambu_studio_cli() -> Optional[str]:
+    env_path = os.environ.get("BAMBU_STUDIO_PATH", "").strip()
+    candidates: List[Path] = []
+    if env_path:
+        return str(Path(env_path).expanduser())
+    else:
+        for name in ("bambu-studio", "BambuStudio", "bambu-studio.exe", "BambuStudio.exe"):
+            found = shutil.which(name)
+            if found:
+                candidates.append(Path(found))
+        candidates.extend(
+            [
+                Path("/Applications/BambuStudio.app/Contents/MacOS/BambuStudio"),
+                Path(r"C:\Program Files\Bambu Studio\bambu-studio.exe"),
+            ]
+        )
+    for candidate in candidates:
+        try:
+            if candidate.is_file() and os.access(str(candidate), os.X_OK):
+                return str(candidate)
+        except OSError:
+            continue
+    return None
+
+
+def _mesh_color_stats(
+    plates: Sequence[Mapping[str, Any]],
+) -> Tuple[Dict[str, Dict[str, Any]], List[str]]:
+    ordered_colors: List[str] = []
+    seen = set()
+    stats: Dict[str, Dict[str, Any]] = {}
+    for plate in plates:
+        mesh = plate.get("mesh") or {}
+        verts = mesh.get("verts") or []
+        tris = mesh.get("tris") or []
+        colors = mesh.get("colors") or []
+        tri_count = min(len(tris) // 3, len(colors))
+        for tri_index in range(tri_count):
+            color = str(colors[tri_index]).upper()
+            if color not in seen:
+                seen.add(color)
+                ordered_colors.append(color)
+            try:
+                pts = []
+                for offset in range(3):
+                    vi = int(tris[tri_index * 3 + offset])
+                    pts.append(
+                        (
+                            float(verts[vi * 3]),
+                            float(verts[vi * 3 + 1]),
+                            float(verts[vi * 3 + 2]),
+                        )
+                    )
+                area = mesh_3mf._triangle_area(tuple(pts))
+            except (IndexError, TypeError, ValueError):
+                area = 0.0
+            entry = stats.setdefault(color, {"area": 0.0, "triangles": 0})
+            entry["area"] += area
+            entry["triangles"] += 1
+    return stats, ordered_colors
+
+
+def _build_global_palette(
+    stats: Mapping[str, Mapping[str, Any]],
+    ordered_colors: Sequence[str],
+    *,
+    source_has_color: bool = False,
+) -> Tuple[List[Dict[str, Any]], Dict[str, str], bool]:
+    if not stats:
+        return [], {}, True
+    if (
+        len(stats) == 1
+        and next(iter(stats)) == mesh_3mf.DEFAULT_3MF_COLOR
+        and not source_has_color
+    ):
+        return [], {}, True
+    ranked = sorted(
+        stats.keys(),
+        key=lambda color: float(stats[color]["area"]),
+        reverse=True,
+    )
+    kept = ranked[:MAX_BAMBU_FILAMENTS]
+    mapping_color: Dict[str, str] = {color: color for color in kept}
+    for color in ranked[MAX_BAMBU_FILAMENTS:]:
+        mapping_color[color] = min(
+            kept,
+            key=lambda candidate: mesh_3mf._rgb_distance(color, candidate),
+        )
+    final_stats: Dict[str, Dict[str, Any]] = {
+        color: {"area": 0.0, "triangles": 0} for color in kept
+    }
+    mapping_index: Dict[str, str] = {}
+    for color in ordered_colors:
+        target = mapping_color.get(color, color)
+        if target not in final_stats:
+            target = kept[0]
+        entry = stats.get(color, {"area": 0.0, "triangles": 0})
+        final_stats[target]["area"] += float(entry["area"])
+        final_stats[target]["triangles"] += int(entry["triangles"])
+    # Map every original color to the 1-based filament index of its kept color.
+    for color in ordered_colors:
+        target = mapping_color.get(color, color)
+        if target not in kept:
+            target = kept[0]
+        mapping_index[color] = str(kept.index(target) + 1)
+    palette = [
+        {
+            "name": f"Color {index + 1}",
+            "color": color,
+            "filament": index + 1,
+            "triangles": int(final_stats[color]["triangles"]),
+            "area": round(float(final_stats[color]["area"]), 6),
+        }
+        for index, color in enumerate(kept)
+    ]
+    return palette, mapping_index, False
+
+
+def _export_render_plate(
+    runner: Any,
+    scad_path: Path,
+    target_path: Path,
+    params: Mapping[str, Any],
+    source_text: str,
+) -> Dict[str, Any]:
+    return _render_any(
+        runner,
+        scad_path,
+        target_path,
+        params,
+        source_text=source_text,
+    )
+
+
+def export_bambu_3mf(
+    name: str,
+    *,
+    printer: Optional[str] = None,
+    process: Optional[str] = None,
+    filament: Optional[str] = None,
+    single_spool: bool = False,
+    params: Optional[Mapping[str, Any]] = None,
+    as_json: bool = False,
+) -> Any:
+    validate_design_name(name)
+    ctx = _design_context(name)
+    scad_path = ctx["scad_path"]
+    if scad_path is None or not scad_path.is_file():
+        raise DesignStoreError(404, "no_source", f"No .scad source found for design '{name}'.")
+    cleaned_params = _validate_param_overrides(params)
+    source_text = _read_text_exact(scad_path)
+    runner = get_runner()
+
+    plate_results: List[Dict[str, Any]] = []
+    with tempfile.TemporaryDirectory(prefix="hermes-3mf-export-") as tmp:
+        tmp_dir = Path(tmp)
+        first = _export_render_plate(
+            runner,
+            scad_path,
+            tmp_dir / "plate_1.stl",
+            cleaned_params,
+            source_text,
+        )
+        plate_results.append(first)
+        markers_plates = first["metadata"].get("plates")
+        plate_count = 1
+        if isinstance(markers_plates, Mapping):
+            try:
+                plate_count = int(markers_plates.get("count", 1))
+            except (TypeError, ValueError):
+                plate_count = 1
+            plate_param = markers_plates.get("param")
+            if not isinstance(plate_param, str) or not plate_param:
+                raise DesignStoreError(422, "export_failed", "Invalid multi-plate marker.")
+        if plate_count > MAX_BAMBU_PLATES:
+            raise DesignStoreError(
+                400,
+                "too_many_plates",
+                f"At most {MAX_BAMBU_PLATES} plates are supported.",
+            )
+        for plate_index in range(2, plate_count + 1):
+            plate_params = dict(cleaned_params)
+            plate_params[plate_param] = plate_index
+            result = _export_render_plate(
+                runner,
+                scad_path,
+                tmp_dir / f"plate_{plate_index}.stl",
+                plate_params,
+                source_text,
+            )
+            plate_results.append(result)
+
+        plates_payload: List[Dict[str, Any]] = []
+        for result in plate_results:
+            plates_payload.append(
+                {
+                    "mesh": result["mesh"],
+                    "solid_regions": list(result["metadata"].get("solid_regions") or []),
+                }
+            )
+        stats, ordered_colors = _mesh_color_stats(plates_payload)
+        palette, mapping, monochrome = _build_global_palette(
+            stats,
+            ordered_colors,
+            source_has_color=scad_parser.source_has_explicit_color(source_text),
+        )
+        if len(palette) > MAX_BAMBU_FILAMENTS:
+            raise DesignStoreError(
+                400,
+                "too_many_filaments",
+                f"At most {MAX_BAMBU_FILAMENTS} combined filaments are supported.",
+            )
+
+        bundle = None
+        machine_request = printer or default_printer()
+        colors_for_bundle = [entry["color"] for entry in palette] if palette else []
+        try:
+            candidate = bambu_profiles.resolve_profile_bundle(
+                machine_request,
+                process,
+                filament,
+                colors=colors_for_bundle,
+                single_spool=single_spool,
+            )
+            if isinstance(candidate, Mapping):
+                bundle = candidate
+        except Exception:
+            bundle = None
+
+        bed_size: Tuple[float, float] = (256.0, 256.0)
+        if bundle is not None:
+            machine = bundle.get("machine") if isinstance(bundle.get("machine"), Mapping) else {}
+            area = machine.get("area") if isinstance(machine, Mapping) else None
+            if isinstance(area, (list, tuple)) and len(area) == 4:
+                try:
+                    width = float(area[2]) - float(area[0])
+                    height = float(area[3]) - float(area[1])
+                    if width > 0 and height > 0:
+                        bed_size = (width, height)
+                except (TypeError, ValueError):
+                    pass
+        try:
+            raw_3mf = mesh_3mf.build_bambu_3mf(
+                plates_payload,
+                palette=palette,
+                mapping=mapping,
+                monochrome=monochrome,
+                name=name,
+                bed_size=bed_size,
+            )
+        except ValueError as exc:
+            raise DesignStoreError(422, "export_failed", str(exc))
+        cli_path = _bambu_studio_cli() if bundle is not None else None
+        final_bytes, settle_tier = mesh_3mf.settle_bambu_3mf(
+            raw_3mf,
+            bundle=bundle,
+            overrides=None,
+            cli_path=cli_path,
+            bed_type="Textured PEI Plate",
+        )
+        if not as_json:
+            return final_bytes
+        if len(final_bytes) > MAX_JSON_MODEL_BYTES:
+            raise DesignStoreError(
+                413,
+                "model_too_large",
+                "The 3MF is too large to transfer as JSON; use the raw export endpoint instead.",
+            )
+        return {
+            "ok": True,
+            "design": name,
+            "filename": f"{name}.3mf",
+            "data_base64": base64.b64encode(final_bytes).decode("ascii"),
+            "size": len(final_bytes),
+            "settle_tier": settle_tier,
+            "plates": len(plates_payload),
+            "palette": palette,
+        }
