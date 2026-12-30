@@ -569,3 +569,159 @@ def test_read_3mf_rejects_oversized_decompressed_member(mesh, monkeypatch):
     monkeypatch.setattr(mesh, "MAX_ZIP_ENTRY_BYTES", 256)
     with pytest.raises(ValueError, match="maximum decompressed size"):
         mesh.read_3mf(buf.getvalue())
+
+
+def test_build_bambu_3mf_native_bambu_schema_ids_and_model_settings(mesh):
+    import xml.etree.ElementTree as ET
+
+    v1, t1, _ = cube_data((0, 0, 0), (2, 2, 2))
+    v2, t2, _ = cube_data((10, 10, 0), (2, 2, 2))
+    offset = len(v1) // 3
+    solid_plate = {
+        "mesh": {
+            "verts": v1 + v2,
+            "tris": t1 + [idx + offset for idx in t2],
+            "colors": ["#0000FF"] * 12 + ["#FF0000"] * 12,
+        },
+        "solid_regions": [(-1, -1, 3, 3)],
+    }
+    plain_plate = {
+        "mesh": {"verts": v1, "tris": t1, "colors": ["#0000FF"] * 12},
+        "solid_regions": [],
+    }
+    raw = mesh.build_bambu_3mf(
+        [solid_plate, plain_plate],
+        palette=[
+            {"name": "Red", "color": "#FF0000", "filament": 1},
+            {"name": "Blue", "color": "#0000FF", "filament": 2},
+        ],
+        mapping={"#FF0000": "1", "#0000FF": "2"},
+        monochrome=False,
+        name="native-schema",
+    )
+    archive = zipfile.ZipFile(io.BytesIO(raw))
+    root_xml = archive.read("3D/3dmodel.model").decode("utf-8")
+    assert 'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021"' in root_xml
+    assert 'requiredextensions="p"' in root_xml
+    assert "BambuStudio-" in root_xml
+    assert 'name="BambuStudio:3mfVersion">1<' in root_xml
+    root = ET.fromstring(root_xml)
+    p_uuid = "{http://schemas.microsoft.com/3dmanufacturing/production/2015/06}UUID"
+    build_elem = next(el for el in root if el.tag.endswith("build"))
+    assert p_uuid in build_elem.attrib
+    wrapper_ids = []
+    for el in root.iter():
+        if el.tag.endswith("object"):
+            assert p_uuid in el.attrib
+            wrapper_ids.append(el.attrib["id"])
+    assert wrapper_ids == ["2", "5"]
+
+    obj1_xml = archive.read("3D/Objects/object_1.model").decode("utf-8")
+    obj2_xml = archive.read("3D/Objects/object_2.model").decode("utf-8")
+    assert 'requiredextensions="p"' in obj1_xml
+    assert 'name="BambuStudio:3mfVersion">1<' in obj1_xml
+    assert 'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021"' in obj1_xml
+    obj1_ids = [el.attrib["id"] for el in ET.fromstring(obj1_xml).iter() if el.tag.endswith("object")]
+    obj2_ids = [el.attrib["id"] for el in ET.fromstring(obj2_xml).iter() if el.tag.endswith("object")]
+    assert obj1_ids == ["1", "3"]
+    assert obj2_ids == ["4"]
+    assert set(wrapper_ids).isdisjoint(obj1_ids)
+    assert set(wrapper_ids).isdisjoint(obj2_ids)
+    assert set(obj1_ids).isdisjoint(obj2_ids)
+
+    config_xml = archive.read("Metadata/model_settings.config").decode("utf-8")
+    assert "source_file" not in config_xml
+    config = ET.fromstring(config_xml)
+    tags = [child.tag for child in list(config)]
+    assert tags == ["object", "object", "plate", "plate"]
+    for part in config.iter("part"):
+        meta = {m.attrib["key"]: m.attrib["value"] for m in part.findall("metadata")}
+        assert meta["matrix"] == "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"
+    solid_part = next(
+        part
+        for part in config.iter("part")
+        if part.attrib["id"] == "3"
+    )
+    solid_meta = {m.attrib["key"]: m.attrib["value"] for m in solid_part.findall("metadata")}
+    assert solid_meta["extruder"] == "2"
+    assert solid_meta["sparse_infill_density"] == "100%"
+    assert solid_meta["sparse_infill_pattern"] == "zig-zag"
+    plates_elem = config.findall("plate")
+    for idx, expected_oid in enumerate(("2", "5"), start=1):
+        inst = plates_elem[idx - 1].find("model_instance")
+        assert inst is not None
+        inst_meta = {m.attrib["key"]: m.attrib["value"] for m in inst.findall("metadata")}
+        assert inst_meta["object_id"] == expected_oid
+        assert inst_meta["instance_id"] == "0"
+        assert inst_meta["identify_id"] == str(idx)
+
+    # Also verify pure multi-plate (1 part per plate) uses 1/2 and 3/4.
+    two_plain = mesh.build_bambu_3mf(
+        [plain_plate, plain_plate],
+        palette=[{"name": "Blue", "color": "#0000FF", "filament": 1}],
+        mapping={"#0000FF": "1"},
+        monochrome=True,
+        name="two-plain",
+    )
+    two_zip = zipfile.ZipFile(io.BytesIO(two_plain))
+    p1_ids = [el.attrib["id"] for el in ET.fromstring(two_zip.read("3D/Objects/object_1.model")).iter() if el.tag.endswith("object")]
+    p2_ids = [el.attrib["id"] for el in ET.fromstring(two_zip.read("3D/Objects/object_2.model")).iter() if el.tag.endswith("object")]
+    w_ids = [el.attrib["id"] for el in ET.fromstring(two_zip.read("3D/3dmodel.model")).iter() if el.tag.endswith("object")]
+    assert (p1_ids, w_ids[0], p2_ids, w_ids[1]) == (["1"], "2", ["3"], "4")
+
+
+def test_settle_profile_json_preserves_bambu_ns_and_normalizes_filament_arrays(mesh):
+    raw = _raw_two_plate_3mf(mesh)
+    bundle = _bundle()
+    bundle["machine"]["settings"].update(
+        {
+            "type": "machine",
+            "instantiation": "true",
+            "compatible_printers": ["Bambu Lab A1"],
+        }
+    )
+    bundle["process"]["settings"].update(
+        {
+            "type": "process",
+            "instantiation": "true",
+            "compatible_printers": ["Bambu Lab A1 0.4 nozzle"],
+            "compatible_prints": ["0.20mm"],
+        }
+    )
+    bundle["filaments"] = [
+        {
+            "name": "PLA Red",
+            "color": "#FF0000",
+            "settings": {
+                "name": "PLA Red",
+                "filament_id": "GFA00",
+                "nozzle_temperature": ["220", "215"],
+                "empty_list_key": [],
+                "compatible_printers": ["Bambu Lab A1 0.4 nozzle"],
+            },
+        },
+        {
+            "name": "PLA Blue",
+            "color": "#0000FF",
+            "settings": {
+                "name": "PLA Blue",
+                "filament_id": "GFA01",
+                "nozzle_temperature": ["210"],
+                "empty_list_key": ["val"],
+            },
+        },
+    ]
+    settled, tier = mesh.settle_bambu_3mf(raw, bundle=bundle)
+    assert tier == "profile_json"
+    archive = zipfile.ZipFile(io.BytesIO(settled))
+    root_xml = archive.read("3D/3dmodel.model").decode("utf-8")
+    assert 'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021"' in root_xml
+    assert "BambuStudio-" in root_xml
+    assert 'name="BambuStudio:3mfVersion">1<' in root_xml
+    config = json.loads(archive.read("Metadata/project_settings.config"))
+    assert config["from"] == "project"
+    for stripped in ("type", "instantiation", "compatible_printers", "compatible_prints"):
+        assert stripped not in config
+    assert config["filament_ids"] == ["GFA00", "GFA01"]
+    assert config["nozzle_temperature"] == ["220", "210"]
+    assert config["empty_list_key"] == ["", "val"]

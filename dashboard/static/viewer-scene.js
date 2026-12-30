@@ -272,6 +272,7 @@ export function createViewerScene(viewportEl, callbacks = {}) {
       }
     }
     scene.add(grid);
+    grid.visible = !bedGroup.visible;
   }
 
   function clearModel() {
@@ -439,6 +440,7 @@ export function createViewerScene(viewportEl, callbacks = {}) {
       profile.size[1] === null
     ) {
       bedGroup.visible = false;
+      if (grid) grid.visible = true;
       return;
     }
     bedGroup.visible = true;
@@ -446,8 +448,10 @@ export function createViewerScene(viewportEl, callbacks = {}) {
     const bedY = Number(profile.size[1]);
     if (!Number.isFinite(bedX) || !Number.isFinite(bedY) || bedX <= 0 || bedY <= 0) {
       bedGroup.visible = false;
+      if (grid) grid.visible = true;
       return;
     }
+    if (grid) grid.visible = false;
     const accent = toThreeColor(state.colors.accent);
     const stroke = toThreeColor(state.colors.stroke);
     const bbox = validBbox(state.bedBbox);

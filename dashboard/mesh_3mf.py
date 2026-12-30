@@ -66,6 +66,7 @@ _VERTEX_RE = re.compile(
 _CORE_NS = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 _PROD_NS = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06"
 _BAMBU_NS = "http://schemas.bambulab.com/package/2021"
+_BAMBU_APPLICATION = "BambuStudio-02.00.00.00"
 
 for _prefix, _uri in (
     ("", _CORE_NS),
@@ -76,6 +77,24 @@ for _prefix, _uri in (
         ET.register_namespace(_prefix, _uri)
     except Exception:
         pass
+
+
+def _serialize_3mf_model(root: ET.Element) -> bytes:
+    """Serialize a 3MF model XML element, retaining xmlns:BambuStudio."""
+    xml_text = ET.tostring(root, encoding="utf-8", xml_declaration=True).decode("utf-8")
+    if "xmlns:BambuStudio=" not in xml_text:
+        model_start = xml_text.find("<model ")
+        if model_start == -1:
+            model_start = xml_text.find("<model>")
+        if model_start != -1:
+            model_end = xml_text.find(">", model_start)
+            if model_end != -1:
+                xml_text = (
+                    xml_text[:model_end]
+                    + f' xmlns:BambuStudio="{_BAMBU_NS}"'
+                    + xml_text[model_end:]
+                )
+    return xml_text.encode("utf-8")
 
 
 # ── STL parsing / analysis ──────────────────────────────────────────────────
@@ -1127,16 +1146,19 @@ def _cube_mesh(size: float) -> Dict[str, Any]:
 
 def _build_model_settings(
     name: str,
-    plates_meta: Sequence[Sequence[Dict[str, Any]]],
+    plates_meta: Sequence[Mapping[str, Any]],
 ) -> bytes:
     root = ET.Element("config")
-    for plate_index, parts in enumerate(plates_meta):
-        wrapper_id = str(plate_index + 1)
+    single = len(plates_meta) == 1
+    for plate_index, plate_entry in enumerate(plates_meta):
+        wrapper_id = str(plate_entry["wrapper_id"])
+        parts = plate_entry["parts"]
+        label = str(name) if single else f"Plate {plate_index + 1}"
         object_elem = ET.SubElement(root, "object", {"id": wrapper_id})
         ET.SubElement(
             object_elem,
             "metadata",
-            {"key": "name", "value": f"{name} plate {plate_index + 1}"},
+            {"key": "name", "value": label},
         )
         ET.SubElement(object_elem, "metadata", {"key": "extruder", "value": "1"})
         for part in parts:
@@ -1154,19 +1176,13 @@ def _build_model_settings(
             ET.SubElement(
                 part_elem,
                 "metadata",
-                {"key": "matrix", "value": "1 0 0 0 1 0 0 0 1 0 0 0"},
+                {"key": "matrix", "value": "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"},
             )
             ET.SubElement(
                 part_elem,
                 "metadata",
-                {"key": "source_file", "value": f"{name}.stl"},
+                {"key": "extruder", "value": str(part.get("extruder", 1))},
             )
-            ET.SubElement(part_elem, "metadata", {"key": "source_object_id", "value": "0"})
-            ET.SubElement(part_elem, "metadata", {"key": "source_volume_id", "value": "0"})
-            ET.SubElement(part_elem, "metadata", {"key": "source_offset_x", "value": "0"})
-            ET.SubElement(part_elem, "metadata", {"key": "source_offset_y", "value": "0"})
-            ET.SubElement(part_elem, "metadata", {"key": "source_offset_z", "value": "0"})
-            ET.SubElement(part_elem, "metadata", {"key": "extruder", "value": "1"})
             if part.get("solid"):
                 ET.SubElement(
                     part_elem,
@@ -1178,10 +1194,17 @@ def _build_model_settings(
                     "metadata",
                     {"key": "sparse_infill_pattern", "value": "zig-zag"},
                 )
+    for plate_index, plate_entry in enumerate(plates_meta):
+        wrapper_id = str(plate_entry["wrapper_id"])
+        plater_name = "" if single else f"Plate {plate_index + 1}"
         plate_elem = ET.SubElement(root, "plate")
         ET.SubElement(plate_elem, "metadata", {"key": "plater_id", "value": str(plate_index + 1)})
-        ET.SubElement(plate_elem, "metadata", {"key": "plater_name", "value": f"Plate {plate_index + 1}"})
+        ET.SubElement(plate_elem, "metadata", {"key": "plater_name", "value": plater_name})
         ET.SubElement(plate_elem, "metadata", {"key": "locked", "value": "false"})
+        instance_elem = ET.SubElement(plate_elem, "model_instance")
+        ET.SubElement(instance_elem, "metadata", {"key": "object_id", "value": wrapper_id})
+        ET.SubElement(instance_elem, "metadata", {"key": "instance_id", "value": "0"})
+        ET.SubElement(instance_elem, "metadata", {"key": "identify_id", "value": str(plate_index + 1)})
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
@@ -1211,19 +1234,23 @@ def build_bambu_3mf(
     entries: Dict[str, bytes] = {}
     root_resources = ET.Element("resources")
     build_elem = ET.Element("build")
+    build_elem.set(f"{{{_PROD_NS}}}UUID", str(uuid.uuid4()))
     root_model = ET.Element(
         "model",
         {
             "unit": "millimeter",
             "xml:lang": "en-US",
             "xmlns": _CORE_NS,
+            "requiredextensions": "p",
         },
     )
-    ET.SubElement(root_model, "metadata", {"name": "Application"}).text = "Hermes 3D Studio"
+    ET.SubElement(root_model, "metadata", {"name": "Application"}).text = _BAMBU_APPLICATION
+    ET.SubElement(root_model, "metadata", {"name": "BambuStudio:3mfVersion"}).text = "1"
     ET.SubElement(root_model, "metadata", {"name": "Title"}).text = str(name)
 
-    plates_meta: List[List[Dict[str, Any]]] = []
+    plates_meta: List[Dict[str, Any]] = []
     rels_parts: List[Tuple[str, str]] = []
+    id_offset = 0
 
     for plate_index, plate in enumerate(plates):
         if not isinstance(plate, Mapping):
@@ -1314,28 +1341,42 @@ def build_bambu_3mf(
                 "unit": "millimeter",
                 "xml:lang": "en-US",
                 "xmlns": _CORE_NS,
+                "requiredextensions": "p",
             },
         )
+        ET.SubElement(object_model, "metadata", {"name": "BambuStudio:3mfVersion"}).text = "1"
         resources_elem = ET.SubElement(object_model, "resources")
         ET.SubElement(object_model, "build")
-        plate_meta: List[Dict[str, Any]] = []
+        plate_parts_meta: List[Dict[str, Any]] = []
         object_file_path = f"/3D/Objects/object_{plate_index + 1}.model"
-        wrapper_id = str(plate_index + 1)
+        wrapper_id_num = id_offset + 2
+        wrapper_id = str(wrapper_id_num)
         wrapper = ET.SubElement(
             root_resources,
             "object",
             {"id": wrapper_id, "type": "model"},
         )
+        wrapper.set(f"{{{_PROD_NS}}}UUID", str(uuid.uuid4()))
         components_elem = ET.SubElement(wrapper, "components")
 
-        for part_number, (part_tri_indices, is_solid) in enumerate(grouped_parts, start=1):
-            part_id = str(part_number)
+        for part_idx, (part_tri_indices, is_solid) in enumerate(grouped_parts):
+            part_id_num = id_offset + (part_idx + 2 if part_idx > 0 else 1)
+            part_id = str(part_id_num)
+            part_number = part_idx + 1
+            part_extruder = (
+                1
+                if monochrome or not is_solid or not part_tri_indices
+                else _filament_for_color(
+                    colors[part_tri_indices[0]], palette, mapping, False
+                )
+            )
             part = _part_mesh(raw_verts, raw_tris, part_tri_indices, offset)
             obj_elem = ET.SubElement(
                 resources_elem,
                 "object",
                 {"id": part_id, "type": "model"},
             )
+            obj_elem.set(f"{{{_PROD_NS}}}UUID", str(uuid.uuid4()))
             mesh_elem = ET.SubElement(obj_elem, "mesh")
             verts_elem = ET.SubElement(mesh_elem, "vertices")
             part_verts = part["verts"]
@@ -1360,7 +1401,7 @@ def build_bambu_3mf(
                     "v2": str(part_tris[local_index * 3 + 1]),
                     "v3": str(part_tris[local_index * 3 + 2]),
                 }
-                if filament != 1:
+                if not monochrome and filament != part_extruder:
                     attrs["paint_color"] = paint_code(filament)
                 ET.SubElement(tris_elem, "triangle", attrs)
             component = ET.SubElement(
@@ -1373,16 +1414,18 @@ def build_bambu_3mf(
             )
             component.set(f"{{{_PROD_NS}}}path", object_file_path)
             component.set(f"{{{_PROD_NS}}}UUID", str(uuid.uuid4()))
-            plate_meta.append(
+            plate_parts_meta.append(
                 {
-                    "id": part_number,
+                    "id": part_id_num,
                     "solid": bool(is_solid),
+                    "extruder": int(part_extruder),
                     "name": f"{name}{'_solid_' + str(part_number) if is_solid else ''}",
                 }
             )
-        plates_meta.append(plate_meta)
-        entries[f"3D/Objects/object_{plate_index + 1}.model"] = ET.tostring(
-            object_model, encoding="utf-8", xml_declaration=True
+        id_offset += len(grouped_parts) + 1
+        plates_meta.append({"wrapper_id": wrapper_id_num, "parts": plate_parts_meta})
+        entries[f"3D/Objects/object_{plate_index + 1}.model"] = _serialize_3mf_model(
+            object_model
         )
         rels_parts.append(
             (f"rId{plate_index + 1}", f"/3D/Objects/object_{plate_index + 1}.model")
@@ -1404,9 +1447,7 @@ def build_bambu_3mf(
 
     root_model.append(root_resources)
     root_model.append(build_elem)
-    entries["3D/3dmodel.model"] = ET.tostring(
-        root_model, encoding="utf-8", xml_declaration=True
-    )
+    entries["3D/3dmodel.model"] = _serialize_3mf_model(root_model)
     entries["Metadata/model_settings.config"] = _build_model_settings(name, plates_meta)
 
     content_types = (
@@ -1414,6 +1455,7 @@ def build_bambu_3mf(
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
         '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
+        '<Default Extension="png" ContentType="image/png"/>'
         '<Default Extension="config" ContentType="text/xml"/>'
         "</Types>"
     )
@@ -1710,7 +1752,7 @@ def _reposition_model_items(raw_3mf: bytes, area: Sequence[float]) -> bytes:
             matrix[10] = y0 + height * (0.5 - 1.2 * row)
             item.set("transform", _fmt_transform(matrix))
     if build is not None:
-        entries[root_key] = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+        entries[root_key] = _serialize_3mf_model(root)
     return _write_zip({name: entries[name] for name in order if name in entries})
 
 
@@ -1818,7 +1860,21 @@ def _synthesize_project_settings(
     config: Dict[str, Any] = {}
     config.update(copy.deepcopy(machine_settings))
     config.update(copy.deepcopy(process_settings))
-    config.pop("inherits", None)
+    for catalog_key in (
+        "inherits",
+        "type",
+        "name",
+        "instantiation",
+        "setting_id",
+        "compatible_printers",
+        "compatible_printers_condition",
+        "compatible_prints",
+        "compatible_prints_condition",
+        "renamed_from",
+        "description",
+    ):
+        config.pop(catalog_key, None)
+    config["from"] = "project"
 
     filament_settings = [f.get("settings") or {} for f in filaments]
     filament_names: List[str] = []
@@ -1846,6 +1902,9 @@ def _synthesize_project_settings(
     config["curr_bed_type"] = bed_type
     config["filament_settings_id"] = filament_names
     config["filament_colour"] = filament_colors
+    filament_ids = [str(settings.get("filament_id") or "") for settings in filament_settings]
+    if any(filament_ids):
+        config["filament_ids"] = filament_ids
 
     skip_keys = {
         "inherits",
@@ -1858,6 +1917,10 @@ def _synthesize_project_settings(
         "version",
         "renamed_from",
         "description",
+        "compatible_printers",
+        "compatible_printers_condition",
+        "compatible_prints",
+        "compatible_prints_condition",
         "filament_settings_id",
         "filament_colour",
     }
@@ -1872,8 +1935,7 @@ def _synthesize_project_settings(
         for settings in filament_settings:
             value = settings.get(key)
             if isinstance(value, (list, tuple)):
-                for item in value:
-                    values.append(_config_override_value(item))
+                values.append(_config_override_value(value[0]) if value else "")
             else:
                 values.append(_config_override_value(value if value is not None else ""))
         config[key] = values

@@ -1639,6 +1639,37 @@ def test_import_design_stl_without_openscad_and_validation(ds, workspace_env, tm
     assert excinfo.value.code == "model_too_large"
 
 
+def test_import_design_centers_off_center_mesh_and_omits_translate_when_centered(
+    ds, workspace_env, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("OPENSCAD_PATH", str(tmp_path / "missing-openscad"))
+    mesh_mod = load_mesh_store()
+
+    def _box_stl(x0, y0, z0, x1, y1, z1):
+        verts = [
+            x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0,
+            x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1,
+        ]
+        faces = [
+            (0, 3, 2), (0, 2, 1), (4, 5, 6), (4, 6, 7),
+            (0, 1, 5), (0, 5, 4), (3, 7, 6), (3, 6, 2),
+            (0, 4, 7), (0, 7, 3), (1, 2, 6), (1, 6, 5),
+        ]
+        tris = [idx for face in faces for idx in face]
+        return mesh_mod.mesh_to_binary_stl({"verts": verts, "tris": tris})
+
+    off_stl = _box_stl(100, 100, 5, 120, 120, 25)
+    ds.import_design("offcenter", "funnel.stl", base64.b64encode(off_stl).decode("ascii"))
+    off_scad = (workspace_env / "offcenter" / "offcenter.scad").read_text(encoding="utf-8")
+    assert 'translate([-110, -110, -5]) import("imported.stl");' in off_scad
+
+    centered_stl = _box_stl(-5, -5, 0, 5, 5, 10)
+    ds.import_design("centered", "cube.stl", base64.b64encode(centered_stl).decode("ascii"))
+    centered_scad = (workspace_env / "centered" / "centered.scad").read_text(encoding="utf-8")
+    assert "translate(" not in centered_scad
+    assert 'scale(scale_percent / 100) import("imported.stl");' in centered_scad
+
+
 def test_get_design_info_merges_native_customizer_metadata(ds, workspace_env, monkeypatch):
     write_design(workspace_env, "part", scad='width = 20;\nmode = "a";\n')
 

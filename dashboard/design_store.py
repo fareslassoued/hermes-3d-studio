@@ -1972,9 +1972,35 @@ def import_design(name: str, filename: Any, data_base64: Any) -> Dict[str, Any]:
             409, "design_exists", f"Design '{name}' already exists in the workspace."
         )
     try:
-        mesh_3mf.analyze_mesh(data, ext)
+        import_metrics = mesh_3mf.analyze_mesh(data, ext)
     except ValueError:
         raise DesignStoreError(422, "invalid_mesh", "The imported mesh could not be parsed.")
+    translate_clause = ""
+    bbox = import_metrics.get("bbox") if isinstance(import_metrics, Mapping) else None
+    bmin = bbox.get("min") if isinstance(bbox, Mapping) else None
+    bmax = bbox.get("max") if isinstance(bbox, Mapping) else None
+    if (
+        isinstance(bmin, (list, tuple))
+        and isinstance(bmax, (list, tuple))
+        and len(bmin) >= 3
+        and len(bmax) >= 3
+    ):
+        cx = (float(bmin[0]) + float(bmax[0])) / 2.0
+        cy = (float(bmin[1]) + float(bmax[1])) / 2.0
+        z0 = float(bmin[2])
+        if (
+            all(math.isfinite(v) for v in (cx, cy, z0))
+            and (abs(cx) > 1e-4 or abs(cy) > 1e-4 or abs(z0) > 1e-4)
+        ):
+            def _fmt_offset(value: float) -> str:
+                rounded = round(value, 4)
+                if abs(rounded) < 1e-9:
+                    return "0"
+                return f"{rounded:.4f}".rstrip("0").rstrip(".")
+
+            translate_clause = (
+                f"translate([{_fmt_offset(-cx)}, {_fmt_offset(-cy)}, {_fmt_offset(-z0)}]) "
+            )
     lock = _design_lock(name, root)
     with lock:
         if design_dir.exists() or design_dir.is_symlink():
@@ -1990,7 +2016,7 @@ def import_design(name: str, filename: Any, data_base64: Any) -> Dict[str, Any]:
             "on_side = false;\n"
             'model_color = "#C0C0C0"; // color\n\n'
             f'color(model_color) rotate([on_side ? 90 : 0, 0, turn]) '
-            f'scale(scale_percent / 100) import("imported.{ext}");\n'
+            f'scale(scale_percent / 100) {translate_clause}import("imported.{ext}");\n'
         )
         try:
             _atomic_write_bytes(imported_path, data)
