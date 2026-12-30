@@ -161,6 +161,30 @@ function storePrinterProfile(ctx, printer) {
   }
 }
 
+const LAYOUT_MODE_STORAGE_KEY = '3d-studio:layout-mode'
+
+function readStoredLayoutMode(ctx) {
+  try {
+    const value =
+      ctx && ctx.storage && typeof ctx.storage.get === 'function'
+        ? ctx.storage.get(LAYOUT_MODE_STORAGE_KEY, 'side')
+        : 'side'
+    return value === 'above' ? 'above' : 'side'
+  } catch (_err) {
+    return 'side'
+  }
+}
+
+function storeLayoutMode(ctx, mode) {
+  const value = mode === 'above' ? 'above' : 'side'
+  try {
+    ctx?.storage?.set?.(LAYOUT_MODE_STORAGE_KEY, value)
+    return true
+  } catch (_err) {
+    return false
+  }
+}
+
 function insertComposerBlock(block, targetSessionId, successTitle, successMessage, emptyMessage) {
   ;(async () => {
     try {
@@ -303,6 +327,85 @@ function buildRestCall(action, payload) {
       opts: { method: 'POST', timeoutMs: 70000 }
     }
   }
+  if (action === 'note-patch') {
+    const design = typeof data.design === 'string' && data.design ? data.design : name
+    const noteId =
+      typeof data.noteId === 'string'
+        ? data.noteId
+        : typeof data.note_id === 'string'
+          ? data.note_id
+          : ''
+    return {
+      path: `/notes/${encodeName(design)}/${encodeURIComponent(noteId)}`,
+      opts: {
+        method: 'PATCH',
+        body: { done: Boolean(data.done) },
+        timeoutMs: 30000
+      }
+    }
+  }
+  if (action === 'export-3mf') {
+    const design = typeof data.design === 'string' && data.design ? data.design : name
+    const query = ['format=json']
+    if (typeof data.printer === 'string' && data.printer) {
+      query.push(`printer=${encodeURIComponent(data.printer)}`)
+    }
+    if (data.singleSpool) query.push('single_spool=1')
+    return {
+      path: `/export/${encodeName(design)}/3mf?${query.join('&')}`,
+      opts: { timeoutMs: 180000 }
+    }
+  }
+  if (action === 'presets-list') {
+    const design = typeof data.design === 'string' && data.design ? data.design : name
+    return {
+      path: `/presets/${encodeName(design)}`,
+      opts: { timeoutMs: 30000 }
+    }
+  }
+  if (action === 'preset-save') {
+    const design = typeof data.design === 'string' && data.design ? data.design : name
+    const presetName = typeof data.name === 'string' ? data.name : ''
+    return {
+      path: `/presets/${encodeName(design)}`,
+      opts: {
+        method: 'POST',
+        body: {
+          name: presetName,
+          params: data.params && typeof data.params === 'object' ? data.params : {}
+        },
+        timeoutMs: 30000
+      }
+    }
+  }
+  if (action === 'preset-delete') {
+    const design = typeof data.design === 'string' && data.design ? data.design : name
+    const presetName = typeof data.name === 'string' ? data.name : ''
+    return {
+      path: `/presets/${encodeName(design)}/${encodeURIComponent(presetName)}`,
+      opts: { method: 'DELETE', timeoutMs: 30000 }
+    }
+  }
+  if (action === 'design-import') {
+    return {
+      path: '/designs/import',
+      opts: {
+        method: 'POST',
+        body: {
+          name: typeof data.name === 'string' ? data.name : '',
+          filename: typeof data.filename === 'string' ? data.filename : '',
+          data_base64: typeof data.data_base64 === 'string' ? data.data_base64 : ''
+        },
+        timeoutMs: 120000
+      }
+    }
+  }
+  if (action === 'profiles-list') {
+    return {
+      path: '/profiles',
+      opts: { timeoutMs: 30000 }
+    }
+  }
   throw new Error(`Unsupported action: ${String(action)}`)
 }
 
@@ -338,55 +441,6 @@ function normalizeRestError(err) {
     message,
     body: body || undefined
   }
-}
-
-function formatCoord(value) {
-  const num = Number(value)
-  return Number.isFinite(num) ? num.toFixed(1) : '0.0'
-}
-
-function formatParamValue(value) {
-  if (typeof value === 'string') return JSON.stringify(value)
-  if (value === undefined || value === null) return '—'
-  return String(value)
-}
-
-function formatAskHermesBlock(data) {
-  const payload = data && typeof data === 'object' ? data : {}
-  const lines = ['[3D model tweak request]']
-  const design =
-    typeof payload.design === 'string' && payload.design ? payload.design : 'unknown'
-  const params = payload.params && typeof payload.params === 'object' ? payload.params : {}
-  const changed = Array.isArray(params.changed) ? params.changed : []
-  let designLine = `design: ${design}`
-  if (changed.length > 0) {
-    const parts = changed
-      .filter(entry => entry && typeof entry === 'object' && typeof entry.name === 'string')
-      .map(
-        entry =>
-          `${entry.name}=${formatParamValue(entry.value)} (was ${formatParamValue(entry.saved)})`
-      )
-    if (parts.length > 0) designLine += ` · params: ${parts.join(', ')}`
-  }
-  lines.push(designLine)
-  const noteList = []
-  if (payload.note && typeof payload.note === 'object') {
-    noteList.push(payload.note)
-  } else if (Array.isArray(payload.notes)) {
-    for (const note of payload.notes) {
-      if (note && typeof note === 'object') noteList.push(note)
-    }
-  }
-  for (const note of noteList) {
-    if (!Array.isArray(note.point) || note.point.length !== 3) continue
-    const coords = note.point.map(formatCoord).join(', ')
-    const text =
-      typeof note.text === 'string'
-        ? note.text.replace(/\s+/g, ' ').replace(/"/g, '\\"')
-        : ''
-    lines.push(`note at point (${coords}): "${text}"`)
-  }
-  return lines.join('\n')
 }
 
 function BackendUnavailable({ onRetry }) {
@@ -595,7 +649,8 @@ function ViewerBridge({
   onStatus,
   onDirty,
   onRefreshDesigns,
-  onPrinterProfile
+  onPrinterProfile,
+  onSelectDesign
 }) {
   const frameRef = useRef(null)
   const probeRef = useRef(null)
@@ -689,6 +744,14 @@ function ViewerBridge({
     })
   }, [postToFrame])
 
+  const postLayoutMode = useCallback(() => {
+    postToFrame({
+      source: '3d-studio-host',
+      type: 'layout-mode',
+      mode: readStoredLayoutMode(ctx)
+    })
+  }, [ctx, postToFrame])
+
   const readMetaSignature = useCallback(
     async name => {
       const meta = await ctx.rest(`/model/${encodeName(name)}/meta`, { timeoutMs: 30000 })
@@ -759,13 +822,18 @@ function ViewerBridge({
     if (!frameWindow || event.source !== frameWindow) return
     const data = event.data
     if (!data || typeof data !== 'object') return
-    if (data.source !== '3d-studio-viewer') return
+    if (data.source !== '3d-studio-viewer' && data.source !== 'bambu-viewer') return
 
     if (data.type === 'ready') {
       readyRef.current = true
       scheduleThemePost()
       postConfig()
+      postLayoutMode()
       if (designRef.current) postDesign(designRef.current)
+      return
+    }
+    if (data.type === 'layout-mode-set') {
+      storeLayoutMode(ctx, data.mode === 'above' ? 'above' : 'side')
       return
     }
     if (data.type === 'status') {
@@ -796,7 +864,12 @@ function ViewerBridge({
       return
     }
     if (data.type === 'ask') {
-      const block = formatAskHermesBlock(data)
+      const block =
+        typeof data.block === 'string' && data.block.trim()
+          ? data.block
+          : `[3D model tweak request]\ndesign: ${
+              typeof data.design === 'string' && data.design ? data.design : 'unknown'
+            }`
       insertComposerBlock(
         block,
         sessionId ?? null,
@@ -833,7 +906,11 @@ function ViewerBridge({
         action === 'save' ||
         action === 'save-source' ||
         action === 'copy-example' ||
-        action === 'version-restore'
+        action === 'version-restore' ||
+        action === 'note-patch' ||
+        action === 'preset-save' ||
+        action === 'preset-delete' ||
+        action === 'design-import'
       const targetName =
         typeof payload.design === 'string' && payload.design
           ? payload.design
@@ -879,6 +956,31 @@ function ViewerBridge({
               await onRefreshDesigns()
             } catch (_err) {
               // best-effort design list refresh
+            }
+          }
+          if (action === 'design-import') {
+            const importedName =
+              result && typeof result.name === 'string' && result.name
+                ? result.name
+                : result && typeof result.design === 'string' && result.design
+                  ? result.design
+                  : typeof payload.name === 'string'
+                    ? payload.name
+                    : ''
+            if (onRefreshDesigns) {
+              try {
+                await onRefreshDesigns()
+              } catch (_err) {
+                // best-effort design list refresh
+              }
+            }
+            if (onSelectDesign && importedName) onSelectDesign(importedName)
+            if (importedName) {
+              host.notify({
+                kind: 'success',
+                title: 'Imported design',
+                message: `Imported '${importedName}' into your workspace.`
+              })
             }
           }
           postToFrame({ source: '3d-studio-host', type: 'response', id, ok: true, data: result })
@@ -1327,7 +1429,8 @@ function ViewerPane({ ctx, paneId = FALLBACK_PANE_ID }) {
           onStatus: handleViewerStatus,
           onDirty: handleViewerDirty,
           onRefreshDesigns: refreshDesigns,
-          onPrinterProfile: handlePrinterProfile
+          onPrinterProfile: handlePrinterProfile,
+          onSelectDesign: setSelectedDesign
         })
       })
     ]
