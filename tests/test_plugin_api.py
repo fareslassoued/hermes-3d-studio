@@ -983,6 +983,53 @@ def test_export_3mf_route_and_catchall(client, workspace_env, tmp_path, monkeypa
     assert bad.status_code == 400
     assert bad.json()["error"] == "invalid_name"
 
+    bad_post = client.post("/api/plugins/3d-studio/export/nested/extra/path", json={})
+    assert bad_post.status_code == 400
+    assert bad_post.json()["error"] == "invalid_name"
+
+    bad_get_params = client.get("/api/plugins/3d-studio/export/test-cube/3mf?params=not-json")
+    assert bad_get_params.status_code == 400
+    assert bad_get_params.json()["error"] == "invalid_params"
+
+    bad_post_params = client.post(
+        "/api/plugins/3d-studio/export/test-cube/3mf",
+        json={"params": [1, 2]},
+    )
+    assert bad_post_params.status_code == 400
+    assert bad_post_params.json()["error"] == "invalid_params"
+
+
+def test_export_3mf_forwards_live_params_without_saving(
+    api_module, client, workspace_env, tmp_path, monkeypatch
+):
+    recorded = []
+    real_export = api_module.design_store.export_bambu_3mf
+    script = write_fake_openscad(tmp_path, "ok")
+    monkeypatch.setenv("OPENSCAD_PATH", str(script))
+    monkeypatch.setenv("BAMBU_PROFILES_ROOT", "/nonexistent-profiles-root")
+
+    def spy_export(name, **kwargs):
+        recorded.append((name, kwargs))
+        return real_export(name, **kwargs)
+
+    monkeypatch.setattr(api_module.design_store, "export_bambu_3mf", spy_export)
+
+    post_res = client.post(
+        "/api/plugins/3d-studio/export/test-cube/3mf",
+        json={"format": "json", "params": {"width": 40}},
+    )
+    assert post_res.status_code == 200, post_res.text
+    assert post_res.json()["ok"] is True
+    assert base64.b64decode(post_res.json()["data_base64"]).startswith(b"PK")
+    assert recorded[-1][0] == "test-cube"
+    assert recorded[-1][1]["params"] == {"width": 40}
+
+    get_res = client.get(
+        '/api/plugins/3d-studio/export/test-cube/3mf?format=json&params=%7B%22width%22%3A40%7D'
+    )
+    assert get_res.status_code == 200, get_res.text
+    assert recorded[-1][1]["params"] == {"width": 40}
+
 
 def test_profiles_route(client, monkeypatch):
     monkeypatch.setenv("BAMBU_PROFILES_ROOT", "/nonexistent-profiles-root")

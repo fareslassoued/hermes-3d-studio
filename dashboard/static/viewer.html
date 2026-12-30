@@ -1507,11 +1507,18 @@ async function standaloneRequest(action, payload = {}) {
     url = `./notes/${name}/${noteId}`;
     options = { method: 'DELETE' };
   } else if (action === 'export-3mf') {
-    url = `./export/${name}/3mf${encodeQuery({
+    url = `./export/${name}/3mf`;
+    const body = {
       format: 'json',
-      printer: data.printer,
       single_spool: Boolean(data.singleSpool)
-    })}`;
+    };
+    if (typeof data.printer === 'string' && data.printer) {
+      body.printer = data.printer;
+    }
+    if (data.params && typeof data.params === 'object' && !Array.isArray(data.params)) {
+      body.params = data.params;
+    }
+    options = jsonOptions('POST', body);
   } else if (action === 'presets-list') {
     url = `./presets/${name}`;
   } else if (action === 'preset-save') {
@@ -2534,6 +2541,15 @@ async function export3mf() {
     const payload = { design: designName };
     if (state.printerProfileId && state.printerProfileId !== 'off') {
       payload.printer = state.printerProfileId;
+    }
+    const changed = {};
+    for (const key of getChangedNames()) {
+      if (Object.prototype.hasOwnProperty.call(state.values, key)) {
+        changed[key] = state.values[key];
+      }
+    }
+    if (Object.keys(changed).length > 0) {
+      payload.params = changed;
     }
     const result = await api('export-3mf', payload);
     if (state.design !== designName) return;

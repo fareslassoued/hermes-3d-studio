@@ -346,14 +346,19 @@ function buildRestCall(action, payload) {
   }
   if (action === 'export-3mf') {
     const design = typeof data.design === 'string' && data.design ? data.design : name
-    const query = ['format=json']
-    if (typeof data.printer === 'string' && data.printer) {
-      query.push(`printer=${encodeURIComponent(data.printer)}`)
+    const body = {
+      format: 'json',
+      single_spool: Boolean(data.singleSpool)
     }
-    if (data.singleSpool) query.push('single_spool=1')
+    if (typeof data.printer === 'string' && data.printer) {
+      body.printer = data.printer
+    }
+    if (data.params && typeof data.params === 'object' && !Array.isArray(data.params)) {
+      body.params = data.params
+    }
     return {
-      path: `/export/${encodeName(design)}/3mf?${query.join('&')}`,
-      opts: { timeoutMs: 180000 }
+      path: `/export/${encodeName(design)}/3mf`,
+      opts: { method: 'POST', body, timeoutMs: 180000 }
     }
   }
   if (action === 'presets-list') {

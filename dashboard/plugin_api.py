@@ -422,6 +422,43 @@ def get_profiles_route() -> Response:
         return _json_error(500, "internal_error", "Unable to list Bambu profiles.")
 
 
+def _handle_export_3mf(
+    name: str,
+    *,
+    printer: Optional[str] = None,
+    process: Optional[str] = None,
+    filament: Optional[str] = None,
+    single_spool: bool = False,
+    params: Optional[Dict[str, Any]] = None,
+    fmt: Optional[str] = None,
+) -> Response:
+    if fmt == "json":
+        data = design_store.export_bambu_3mf(
+            name,
+            printer=printer,
+            process=process,
+            filament=filament,
+            single_spool=single_spool,
+            params=params,
+            as_json=True,
+        )
+        return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+    raw_bytes = design_store.export_bambu_3mf(
+        name,
+        printer=printer,
+        process=process,
+        filament=filament,
+        single_spool=single_spool,
+        params=params,
+        as_json=False,
+    )
+    headers = {
+        "Content-Disposition": f'attachment; filename="{name}.3mf"',
+        "Cache-Control": "no-store",
+    }
+    return Response(content=raw_bytes, media_type="model/3mf", headers=headers)
+
+
 @router.get("/export/{name}/3mf")
 def get_export_3mf_route(
     name: str,
@@ -429,32 +466,61 @@ def get_export_3mf_route(
     process: Optional[str] = None,
     filament: Optional[str] = None,
     single_spool: bool = False,
+    params: Optional[str] = None,
     format: Optional[str] = None,
 ) -> Response:
     try:
-        if format == "json":
-            data = design_store.export_bambu_3mf(
-                name,
-                printer=printer,
-                process=process,
-                filament=filament,
-                single_spool=single_spool,
-                as_json=True,
-            )
-            return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
-        raw_bytes = design_store.export_bambu_3mf(
+        parsed_params: Optional[Dict[str, Any]] = None
+        if isinstance(params, str) and params.strip():
+            try:
+                decoded = json.loads(params)
+            except ValueError:
+                raise DesignStoreError(400, "invalid_params", "params must be a JSON object.")
+            if not isinstance(decoded, dict):
+                raise DesignStoreError(400, "invalid_params", "params must be a JSON object.")
+            parsed_params = decoded
+        return _handle_export_3mf(
             name,
             printer=printer,
             process=process,
             filament=filament,
             single_spool=single_spool,
-            as_json=False,
+            params=parsed_params,
+            fmt=format,
         )
-        headers = {
-            "Content-Disposition": f'attachment; filename="{name}.3mf"',
-            "Cache-Control": "no-store",
-        }
-        return Response(content=raw_bytes, media_type="model/3mf", headers=headers)
+    except DesignStoreError as exc:
+        return _error_from_exception(exc)
+    except Exception:
+        logger.exception("Failed to export 3MF for %r", name)
+        return _json_error(500, "internal_error", "Unable to export the Bambu 3MF.")
+
+
+@router.post("/export/{name}/3mf")
+def post_export_3mf_route(name: str, payload: Any = Body(default=None)) -> Response:
+    try:
+        if payload is None:
+            body: Dict[str, Any] = {}
+        elif isinstance(payload, dict):
+            body = payload
+        else:
+            raise DesignStoreError(400, "invalid_payload", "A JSON object body is required.")
+        raw_params = body.get("params")
+        if raw_params is not None and not isinstance(raw_params, dict):
+            raise DesignStoreError(400, "invalid_params", "params must be a JSON object.")
+        printer = body.get("printer") if isinstance(body.get("printer"), str) else None
+        process = body.get("process") if isinstance(body.get("process"), str) else None
+        filament = body.get("filament") if isinstance(body.get("filament"), str) else None
+        fmt = body.get("format") if isinstance(body.get("format"), str) else None
+        single_spool = bool(body.get("single_spool", False))
+        return _handle_export_3mf(
+            name,
+            printer=printer,
+            process=process,
+            filament=filament,
+            single_spool=single_spool,
+            params=raw_params,
+            fmt=fmt,
+        )
     except DesignStoreError as exc:
         return _error_from_exception(exc)
     except Exception:
@@ -566,6 +632,11 @@ def delete_notes_catchall(rest: str) -> Response:
 
 @router.get("/export/{rest:path}")
 def get_export_catchall(rest: str) -> Response:
+    return _json_error(400, "invalid_name", "Invalid design name.")
+
+
+@router.post("/export/{rest:path}")
+def post_export_catchall(rest: str) -> Response:
     return _json_error(400, "invalid_name", "Invalid design name.")
 
 
