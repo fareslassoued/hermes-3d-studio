@@ -1056,3 +1056,23 @@ def test_render_route_returns_409_when_superseded(api_module, client, workspace_
     data = resp.json()
     assert data["ok"] is False
     assert data["error"] == "render_superseded"
+
+
+def test_loader_invalidates_stale_sibling_module(api_module, tmp_path):
+    import os
+
+    mod_file = tmp_path / "dummy_mod.py"
+    mod_file.write_text("VALUE = 1\n", encoding="utf-8")
+    mod_key = "hermes_3d_studio_dummy_mod"
+    try:
+        mod1 = api_module._loader.load_sibling("dummy_mod", tmp_path)
+        assert mod1.VALUE == 1
+        old_stat = mod_file.stat()
+        mod_file.write_text("VALUE = 22\n", encoding="utf-8")
+        os.utime(mod_file, ns=(old_stat.st_atime_ns, old_stat.st_mtime_ns + 1_000_000))
+        evicted = api_module._loader.invalidate_if_stale(tmp_path)
+        assert evicted is True
+        mod2 = api_module._loader.load_sibling("dummy_mod", tmp_path)
+        assert mod2.VALUE == 22
+    finally:
+        sys.modules.pop(mod_key, None)

@@ -719,12 +719,44 @@ def test_settle_profile_json_preserves_bambu_ns_and_normalizes_filament_arrays(m
     assert "BambuStudio-" in root_xml
     assert 'name="BambuStudio:3mfVersion">1<' in root_xml
     config = json.loads(archive.read("Metadata/project_settings.config"))
+    assert config["name"] == "project_settings"
     assert config["from"] == "project"
+    assert config["version"] == "02.00.00.00"
     for stripped in ("type", "instantiation", "compatible_printers", "compatible_prints"):
         assert stripped not in config
     assert config["filament_ids"] == ["GFA00", "GFA01"]
     assert config["nozzle_temperature"] == ["220", "210"]
     assert config["empty_list_key"] == ["", "val"]
+
+    # Single-plate project_settings.config must be strictly strings or list[str],
+    # including wipe_tower_x/y and numeric/bool inputs.
+    verts, tris, _ = cube_data((0, 0, 0), (10, 10, 10))
+    single_raw = mesh.build_bambu_3mf(
+        [{"mesh": {"verts": verts, "tris": tris, "colors": ["#F9D72C"] * 12}, "solid_regions": []}],
+        palette=[],
+        mapping={},
+        monochrome=True,
+        name="single",
+    )
+    single_bundle = _bundle()
+    single_bundle["process"]["settings"].pop("wipe_tower_x", None)
+    single_bundle["process"]["settings"].pop("wipe_tower_y", None)
+    single_bundle["process"]["settings"]["wall_loops"] = 3
+    single_bundle["process"]["settings"]["enable_support"] = False
+    single_settled, _tier = mesh.settle_bambu_3mf(single_raw, bundle=single_bundle)
+    single_cfg = json.loads(
+        zipfile.ZipFile(io.BytesIO(single_settled)).read("Metadata/project_settings.config")
+    )
+    assert single_cfg["name"] == "project_settings"
+    assert single_cfg["from"] == "project"
+    assert single_cfg["version"] == "02.00.00.00"
+    assert single_cfg["wipe_tower_x"] == ["90"]
+    assert single_cfg["wipe_tower_y"] == ["90"]
+    for key, val in single_cfg.items():
+        if isinstance(val, list):
+            assert all(isinstance(item, str) for item in val), (key, val)
+        else:
+            assert isinstance(val, str), (key, val)
 
 
 def test_unpack_3mf_collapses_openscad_default_cut_color_when_uncolored(mesh):

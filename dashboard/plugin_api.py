@@ -58,14 +58,25 @@ def _bootstrap_loader():
     if __package__:
         return importlib.import_module(f"{__package__}._loader")
     module_name = "hermes_3d_studio__loader"
-    module = sys.modules.get(module_name)
-    if module is not None:
-        return module
     path = _HERE / "_loader.py"
+    try:
+        resolved = path.resolve()
+        st = resolved.stat()
+        sig = (str(resolved), st.st_mtime_ns, st.st_size)
+    except OSError:
+        sig = None
+    module = sys.modules.get(module_name)
+    if (
+        module is not None
+        and hasattr(module, "invalidate_if_stale")
+        and getattr(module, "_hermes_loader_sig", None) == sig
+    ):
+        return module
     spec = importlib.util.spec_from_file_location(module_name, path)
     if spec is None or spec.loader is None:
         raise ImportError("Cannot load sibling module _loader")
     module = importlib.util.module_from_spec(spec)
+    module._hermes_loader_sig = sig
     sys.modules[module_name] = module
     try:
         spec.loader.exec_module(module)
@@ -76,6 +87,8 @@ def _bootstrap_loader():
 
 
 _loader = _bootstrap_loader()
+if hasattr(_loader, "invalidate_if_stale"):
+    _loader.invalidate_if_stale(_HERE)
 
 
 def _load_sibling(name: str):

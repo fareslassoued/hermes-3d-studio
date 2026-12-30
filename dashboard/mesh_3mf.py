@@ -68,7 +68,8 @@ _VERTEX_RE = re.compile(
 _CORE_NS = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 _PROD_NS = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06"
 _BAMBU_NS = "http://schemas.bambulab.com/package/2021"
-_BAMBU_APPLICATION = "BambuStudio-02.00.00.00"
+_BAMBU_VERSION = "02.00.00.00"
+_BAMBU_APPLICATION = f"BambuStudio-{_BAMBU_VERSION}"
 
 for _prefix, _uri in (
     ("", _CORE_NS),
@@ -1698,28 +1699,23 @@ def _finalize_project_settings(
             values = list(raw_value)
             if not values:
                 values = [default_value]
-            if plate_count > 0 and len(values) < plate_count:
-                last = values[-1]
-                values.extend([last] * (plate_count - len(values)))
-            was_list = True
         else:
             values = [raw_value]
-            was_list = False
-            if plate_count > 1:
-                values = [raw_value] * plate_count
-                was_list = True
+        target_len = max(1, int(plate_count))
+        if len(values) < target_len:
+            values.extend([values[-1]] * (target_len - len(values)))
         low, high = (reach[0], reach[2]) if axis == 0 else (reach[1], reach[3])
         if low > high:
             low, high = high, low
-        clamped: List[Any] = []
+        clamped: List[str] = []
         for item in values:
             number = _parse_float(item)
             if number is None:
-                clamped.append(item)
+                clamped.append(_config_override_value(item))
                 continue
             bound = min(max(number, low), high)
-            clamped.append(_coerce_like(bound, item))
-        result[key] = clamped if was_list else clamped[0]
+            clamped.append(_fmt_num(bound))
+        result[key] = clamped
     return result
 
 
@@ -1882,7 +1878,10 @@ def _synthesize_project_settings(
         "description",
     ):
         config.pop(catalog_key, None)
+    config = {str(k): _config_override_value(v) for k, v in config.items()}
+    config["name"] = "project_settings"
     config["from"] = "project"
+    config["version"] = _BAMBU_VERSION
 
     filament_settings = [f.get("settings") or {} for f in filaments]
     filament_names: List[str] = []
