@@ -1,7 +1,7 @@
 ---
 name: 3d-printing
 description: "Use when 3D-printing on a Bambu Lab: idea to part."
-version: 0.1.0
+version: 0.2.0
 license: MIT
 ---
 
@@ -39,14 +39,9 @@ workspace design live:
   camera, when the `openscad` MCP writes a new `.scad`/STL to `OPENSCAD_MCP_WORKSPACE`.
   If the user has unsaved parameter/source edits, an "Updated on disk — Reload /
   Dismiss" banner appears instead of discarding them.
-- **Live parameter tweaks**: edit top-level `.scad` variables and Apply for a
-  non-destructive preview render, or Save to `.scad` to rewrite the defaults and export
-  a fresh STL. The **Source** tab edits the `.scad` directly (`Save & Render`); on a
-  syntax error the source is saved but the last valid STL stays served (HTTP 422).
-- **Pin notes**: toggle **Pin** (or Shift+Click) on the mesh to place a note at exact
-  model-space `[x, y, z]` coordinates stored in `<design>/notes.json`; notes survive
-  re-renders. Read-only bundled examples keep notes only in the current session until
-  copied to the workspace.
+- **Live parameter tweaks & Presets**: merges native `openscad --export-format param` metadata (including `#RRGGBB` color pickers and Customizer ranges/options/sections) with lossless `.scad` spans. **Apply** runs a non-destructive Preview Render (superseding stale in-flight previews cleanly); **Save to .scad** rewrites matched literals losslessly and derives `exports/<design>.stl` from the single Manifold 3MF render. Per-parameter **Reset**, **Presets** (`<design>.json` `parameterSets`, loaded as a live Preview Render until Save), and a collapsible **Warnings & Echo** console sit in the sidebar.
+- **Multi-color 3MF preview & markers**: OpenSCAD `color()` renders up to 9 filaments in the viewer (smart monochrome keeps uncolored `#F9D72C` parts on `--viewer-accent` and 1 extruder). `echo("3d:plates", "Plate", count, current)` (alias `pi:plates`) exports multi-plate `.3mf` projects (up to 16 plates / 9 combined filaments), and `echo("3d:solid", [xmin, ymin, xmax, ymax])` (alias `pi:solid`) splits detached pieces with 100% zig-zag infill.
+- **Pin notes**: toggle **Pin** (or Shift+Click) on the mesh to place a note at exact model-space `[x, y, z]` coordinates stored in `<design>/notes.json`; toggle **Done / Reopen** (`PATCH /notes/{name}/{note_id}`) to mute addressed pins and exclude them from **Ask Hermes** unless selected. Read-only bundled examples keep notes only in the current session until copied to the workspace.
 - **Ask Hermes**: sends the design, changed parameters, and selected (or all) pin notes
   as a `[3D model tweak request]` block into the chat composer — it never sends the
   message automatically.
@@ -64,8 +59,8 @@ workspace design live:
   through-holes without changing the design.
 - **Camera presets**: **View ▾ → Fit / Iso / Top / Front / Side** (or `1` Iso, `2` Top,
   `3` Front, `4` Side, `F` Fit).
-- **Export**: **Export ▾ → Download STL** downloads the current mesh; **Snapshot PNG**
-  downloads a themed snapshot of the current viewport.
+- **Export**: **Export ▾ → Download STL** downloads the current mesh; **Download Bambu `.3mf`** exports a painted multi-color/multi-plate Bambu Project (settled automatically when `$BAMBU_PROFILES_ROOT` or Bambu Studio profiles exist; fallback painted geometry `.3mf` otherwise); **Snapshot PNG** downloads a themed snapshot of the current viewport.
+- **Layout & Import**: toggle **Preview above** / **Side by side** (persisted across reloads) for narrow tool panels, or click **Import…** to upload an external `.stl`/`.3mf` (≤ 25 MiB) into a new parametric wrapper Design (`scale_percent`, `turn`, `on_side`, `model_color`; HTTP 409 on colliding names).
 - **Version History**: when a design has snapshots under `<design>/versions/`, the
   sidebar shows **History (N)**. Clicking a version previews its STL, source, and
   parameters read-only (`Previewing v… (read-only)` banner); **Restore** backs up the
@@ -121,11 +116,13 @@ text summary alongside it.
    - If a Bambu Studio CLI is installed where the MCP server runs (Desktop-on-the-same-PC
      setups): the MCP's `slice_stl` / `slice_with_template` work directly.
    - Otherwise (remote VPS + separate desktop): default to guiding the user to
-     **Export ▾ → Download STL** in the 3D pane and slice in the Bambu Studio GUI (their
-     profiles, their click, zero commands on their PC). Only drive the **Bambu Studio CLI
-     headless on the user's desktop** after stating upfront what will run (including any
-     temporary helper scripts or `.gcode.3mf` transfer between hosts) and getting
-     confirmation — then clean up temporary scripts and listeners afterwards. Exact
+     **Export ▾ → Download STL** or **Download Bambu `.3mf`** in the 3D pane and slice
+     in the Bambu Studio GUI (their profiles, their click, zero commands on their PC).
+     If they want an automated settled `.3mf` or headless slice on the desktop,
+     `scripts/bambu_settle.py` (`profiles`, `settle`, `slice`, `--single-spool`,
+     `--ams-json`) flattens `inherits` chains cross-OS — still state upfront what will
+     run (including any temporary helper scripts or `.gcode.3mf` transfer between hosts)
+     and confirm first, then clean up temporary scripts and listeners afterwards. Exact
      commands, profile paths, `result.json` fields, and CLI pitfalls are in
      `references/slicing.md`.
    - Read-back the slice: `result.json` (`error_string`, `total_predication`,

@@ -63,3 +63,19 @@ _Avoid_: Revision, backup copy
 **Slice Request**:
 The structured `[Slice & print request]` block inserted into the Hermes chat composer summarizing the Design, active Build Plate, dimensions, watertight status, and any unsaved-parameter warning without auto-sending.
 _Avoid_: Print command, slicer job
+
+**Parameter Preset**:
+A named set of Parameter values saved for a Design in OpenSCAD-compatible `parameterSets` format that can be previewed non-destructively without rewriting `.scad` until explicitly saved.
+_Avoid_: Config profile, saved state, variant
+
+**Bambu Project**:
+A Bambu Studio `.3mf` archive containing painted multi-color triangles, optional multi-plate or solid-infill part metadata, and optionally settled machine, process, and filament settings.
+_Avoid_: Slicer bundle, painted zip, print file
+
+**Profile Bundle**:
+A flattened set of machine, process, and filament settings derived by resolving Bambu Studio `inherits` chains for a target printer, bed, and spool setup.
+_Avoid_: Slicer preset, JSON dump, printer config
+
+**Imported Mesh**:
+An external `.stl` or `.3mf` mesh copied into a new Workspace Design and wrapped in a parametric `.scad` file exposing scale, rotation, orientation, and color Parameters.
+_Avoid_: Uploaded file, raw mesh, static model

@@ -693,3 +693,25 @@ Clean teardown: `kill <uvicorn-pid>` (SIGTERM, exit 143) and `rm -rf /tmp/openco
 - [ ] Confirm no secrets/tokens in repo or docs; vendored Three.js LICENSE/VERSION kept; README + SKILL + handoff accurate after any final fixes.
 - [ ] Capture Windows Desktop screenshots (pane, pin note + Ask Hermes, inline `::model3d` card) if required for the PR description; note they are not in this branch yet.
 - [ ] Final reviewer sign-off on the deviations in §4 (especially ADR-0001 data-URL transport, ADR-0002 no `plugin.yaml`, `three@0.169.0`, editable Source tab) and open questions in §7.
+
+---
+
+## 9. v0.2 Studio Upgrade notes & verification
+
+v0.2 (`plugin.json` version `0.2.0`) keeps the exact unified portable layout and Windows Desktop install path (`%LOCALAPPDATA%\hermes\desktop-plugins\3d-studio\plugin.js`) while adding:
+
+- **Multi-color 3MF preview & export** (ADR-0003): single Manifold 3MF render per save/preview deriving binary `exports/<design>.stl` in pure Python; `GET /export/{name}/3mf` and **Export ▾ → Download Bambu `.3mf`** support `3d:plates`/`pi:plates` and `3d:solid`/`pi:solid` markers.
+- **Cross-OS Bambu profile settling** (ADR-0004): optional `BAMBU_PROFILES_ROOT` enables Tier 2 pure-Python `project_settings.config` settling on a headless VPS; `scripts/bambu_settle.py` provides standalone `profiles`, `settle`, and `slice` commands (`--single-spool`, `--ams-json`, `--override`) on Windows/macOS/Linux.
+- **Hybrid Customizer, Presets & diagnostics**: cached `openscad --export-format param` merged with lossless `scad_parser.py` spans, `#RRGGBB` color pickers, `<design>.json` `parameterSets` Presets (preview-first), and a collapsible Warnings & Echo console.
+- **UX polish**: persisted `Preview above` layout toggle (`3d-studio:layout-mode`), Pin Note `Done`/`Reopen` (`PATCH /notes/{name}/{note_id}`), toolbar `Import…` (`.stl`/`.3mf` ≤ 25 MiB → parametric wrapper, `409 design_exists`), and `killpg` Preview Render coalescing (`409 render_superseded`).
+
+Verify on Windows Desktop + VPS:
+
+1. Copy updated `desktop/plugin.js` to `%LOCALAPPDATA%\hermes\desktop-plugins\3d-studio\plugin.js`, sync gateway files to `~/.hermes/plugins/3d-studio/`, and restart the Hermes gateway so `viewer-scene.js` and the new routes load.
+2. Open a colored `.scad` design (`color("#...")`) — verify multi-color sub-meshes, filament palette chips, Standard ↔ Normal toggle preserving colors, and Section Plane clipping across all sub-meshes.
+3. Verify uncolored default `.scad` renders monochrome tinted with `--viewer-accent`.
+4. Save/load/delete a Parameter Preset (`<design>.json`), confirm load previews without modifying `.scad` until **Save to .scad**, and check **Warnings & Echo** console on an `echo("hello");` design.
+5. Toggle a Pin Note **Done / Reopen** — confirm muted marker and exclusion from **Ask Hermes** unless selected.
+6. Toggle **Layout: Preview above**, reload, and confirm persistence.
+7. Click **Import…**, upload an `.stl`/`.3mf`, confirm new parametric Design loads and duplicate name shows inline collision error.
+8. Run **Export ▾ → Download Bambu `.3mf`** and open in Bambu Studio; optionally test `python3 scripts/bambu_settle.py settle <file>.3mf -o out.3mf --printer "Bambu Lab A1 0.4 nozzle" --single-spool` on the workstation.

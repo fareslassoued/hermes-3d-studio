@@ -15,6 +15,7 @@
     --viewer-card: var(--ui-bg-card, var(--ui-bg-elevated, var(--card, Canvas)));
     --viewer-background: var(--ui-editor-surface-background, var(--ui-bg-editor, var(--ui-surface-background, var(--background, Canvas))));
     --viewer-destructive: var(--ui-red, var(--destructive, Mark));
+    --viewer-warning: var(--ui-yellow, var(--warning, var(--viewer-destructive)));
   }
   * { box-sizing: border-box; }
   html, body {
@@ -54,6 +55,7 @@
     background: color-mix(in srgb, var(--viewer-accent) 20%, transparent);
     border-color: var(--viewer-accent);
   }
+  button.hidden { display: none; }
   input[type="checkbox"], input[type="range"] {
     accent-color: var(--viewer-accent);
   }
@@ -72,7 +74,7 @@
     border-bottom: 1px solid var(--viewer-stroke);
     background: color-mix(in srgb, var(--viewer-card) 78%, transparent);
     flex: 0 0 auto;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
   }
   #tabs, #view-actions {
     display: flex;
@@ -136,10 +138,15 @@
     min-height: 0;
     display: flex;
   }
+  #main.layout-above { flex-direction: column; }
   #model-pane {
     position: relative;
     flex: 1 1 auto;
     min-width: 0;
+    min-height: 0;
+  }
+  #main.layout-above #model-pane {
+    flex: 1 1 58%;
     min-height: 0;
   }
   #viewport {
@@ -148,6 +155,13 @@
     background: transparent;
   }
   #viewport canvas { display: block; width: 100%; height: 100%; }
+  .pin-markers {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    overflow: hidden;
+    pointer-events: none;
+  }
   #source-pane {
     position: absolute;
     inset: 0;
@@ -156,6 +170,7 @@
     gap: 6px;
     flex-direction: column;
     background: color-mix(in srgb, var(--viewer-card) 90%, transparent);
+    z-index: 4;
   }
   #source-pane.visible { display: flex; }
   #source-toolbar {
@@ -204,6 +219,13 @@
     flex-direction: column;
     border-left: 1px solid var(--viewer-stroke);
     background: color-mix(in srgb, var(--viewer-card) 82%, transparent);
+  }
+  #main.layout-above #param-panel {
+    width: 100%;
+    flex: 0 0 42%;
+    max-height: 46%;
+    border-left: none;
+    border-top: 1px solid var(--viewer-stroke);
   }
   #param-panel.collapsed { display: none; }
   #param-header {
@@ -281,6 +303,16 @@
     flex: 0 0 auto;
   }
   .param-row.changed .param-dirty-dot { display: inline-block; }
+  .param-reset {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 0 4px;
+    font-size: 10px;
+    line-height: 1.2;
+    border-radius: 4px;
+  }
+  .param-row.changed .param-reset { display: inline-flex; }
   .param-controls {
     display: flex;
     align-items: center;
@@ -295,6 +327,20 @@
     border-radius: 5px;
     border: 1px solid var(--viewer-stroke);
     background: transparent;
+  }
+  .param-controls input[type="color"] {
+    width: 30px;
+    height: 22px;
+    padding: 0;
+    border: 1px solid var(--viewer-stroke);
+    border-radius: 4px;
+    background: transparent;
+    cursor: pointer;
+  }
+  .param-color-hex {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 10px;
+    color: var(--viewer-text-secondary);
   }
   .param-controls input[type="range"] {
     flex: 1 1 auto;
@@ -364,6 +410,10 @@
     position: absolute;
     left: 10px;
     bottom: 10px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    max-width: calc(100% - 20px);
     padding: 4px 8px;
     border-radius: 6px;
     border: 1px solid var(--viewer-stroke);
@@ -372,10 +422,40 @@
     pointer-events: none;
     font-size: 11px;
     letter-spacing: 0.01em;
-    max-width: calc(100% - 20px);
+    overflow: hidden;
+  }
+  #hud-text {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  #hud-meta {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+  }
+  #hud-meta[hidden] { display: none; }
+  .hud-plate {
+    padding: 0 5px;
+    border-radius: 999px;
+    border: 1px solid var(--viewer-stroke);
+    color: var(--viewer-text-secondary);
+    font-size: 10px;
+    white-space: nowrap;
+  }
+  #hud-swatches {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .hud-swatch {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    border: 1px solid var(--viewer-stroke);
   }
   #hud.danger {
     color: var(--viewer-destructive);
@@ -406,13 +486,6 @@
     padding: 16px;
   }
   #empty-hint.visible { display: flex; }
-  #pin-markers {
-    position: absolute;
-    inset: 0;
-    z-index: 3;
-    overflow: hidden;
-    pointer-events: none;
-  }
   .pin-badge {
     position: absolute;
     display: flex;
@@ -437,6 +510,14 @@
   .pin-badge.selected {
     background: var(--viewer-destructive);
     box-shadow: 0 0 0 2px var(--viewer-accent);
+  }
+  .pin-badge.done {
+    opacity: 0.45;
+    background: var(--viewer-text-secondary);
+  }
+  .pin-badge.selected.done {
+    opacity: 0.7;
+    background: var(--viewer-destructive);
   }
   .pin-badge.hidden { display: none; }
   #pin-form {
@@ -549,6 +630,12 @@
   .note-row.selected {
     background: color-mix(in srgb, var(--viewer-accent) 16%, transparent);
   }
+  .note-row.done {
+    opacity: 0.62;
+  }
+  .note-row.done .note-row-text {
+    text-decoration: line-through;
+  }
   .note-row-head {
     display: flex;
     align-items: center;
@@ -565,8 +652,14 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .note-row-delete {
+  .note-row-actions {
     margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    flex: 0 0 auto;
+  }
+  .note-row-done, .note-row-delete {
     padding: 0 5px;
     border-radius: 4px;
     font-size: 10px;
@@ -592,6 +685,98 @@
   #btn-ask-hermes:hover:not(:disabled), #btn-slice-print:hover:not(:disabled) {
     background: color-mix(in srgb, var(--viewer-accent) 28%, transparent);
   }
+  #presets-panel, #diagnostics-panel {
+    margin-top: 10px;
+    border-top: 1px solid var(--viewer-stroke);
+    padding-top: 6px;
+  }
+  #presets-toggle, #diagnostics-toggle {
+    width: 100%;
+    border: none;
+    background: transparent;
+    padding: 2px 0;
+    text-align: left;
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--viewer-text-secondary);
+  }
+  #presets-toggle:hover:not(:disabled), #diagnostics-toggle:hover:not(:disabled),
+  #history-toggle:hover:not(:disabled) {
+    background: transparent;
+    color: var(--viewer-text-primary);
+  }
+  #presets-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin-top: 4px;
+  }
+  .preset-row {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .preset-chip {
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 2px 6px;
+    border-radius: 5px;
+  }
+  .preset-delete {
+    flex: 0 0 auto;
+    padding: 0 5px;
+    border-radius: 4px;
+    font-size: 10px;
+  }
+  #presets-empty {
+    color: var(--viewer-text-secondary);
+    font-size: 10px;
+    padding: 2px 0;
+  }
+  #presets-save-row {
+    display: flex;
+    gap: 3px;
+    margin-top: 4px;
+  }
+  #preset-name-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 2px 4px;
+    border-radius: 5px;
+    border: 1px solid var(--viewer-stroke);
+    background: transparent;
+  }
+  #btn-preset-save { flex: 0 0 auto; }
+  #diagnostics-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin-top: 4px;
+    max-height: 140px;
+    overflow-y: auto;
+  }
+  .diag-row {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 10px;
+    line-height: 1.4;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding: 2px 4px;
+    border-radius: 4px;
+  }
+  .diag-warning {
+    color: var(--viewer-warning);
+    background: color-mix(in srgb, var(--viewer-warning) 12%, transparent);
+  }
+  .diag-echo {
+    color: var(--viewer-text-secondary);
+  }
   #history-panel {
     display: none;
     margin-top: 10px;
@@ -609,10 +794,6 @@
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--viewer-text-secondary);
-  }
-  #history-toggle:hover:not(:disabled) {
-    background: transparent;
-    color: var(--viewer-text-primary);
   }
   #history-list {
     display: none;
@@ -744,6 +925,61 @@
     justify-content: flex-end;
     gap: 4px;
   }
+  #import-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: color-mix(in srgb, var(--viewer-background) 55%, transparent);
+  }
+  #import-overlay.visible { display: flex; }
+  #import-dialog {
+    width: min(320px, 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid var(--viewer-stroke);
+    background: color-mix(in srgb, var(--viewer-card) 96%, transparent);
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--viewer-text-primary) 18%, transparent);
+  }
+  #import-title { font-weight: 600; }
+  #import-file-summary {
+    color: var(--viewer-text-secondary);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+  #import-name-row {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    color: var(--viewer-text-secondary);
+    font-size: 11px;
+  }
+  #import-name-input {
+    width: 100%;
+    padding: 3px 5px;
+    border-radius: 5px;
+    border: 1px solid var(--viewer-stroke);
+    background: transparent;
+    color: var(--viewer-text-primary);
+  }
+  #import-error {
+    display: none;
+    color: var(--viewer-destructive);
+    font-size: 11px;
+    white-space: pre-wrap;
+  }
+  #import-error.visible { display: block; }
+  #import-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 4px;
+  }
   textarea[readonly] { opacity: 0.82; }
 </style>
 <script type="importmap">
@@ -752,7 +988,8 @@
     "three": "./static/three.module.min.js",
     "stl-loader": "./static/STLLoader.js",
     "orbit-controls": "./static/OrbitControls.js",
-    "viewer-tools": "./static/viewer-tools.js"
+    "viewer-tools": "./static/viewer-tools.js",
+    "viewer-scene": "./static/viewer-scene.js"
   }
 }
 </script>
@@ -790,20 +1027,23 @@
       <button type="button" id="btn-measure" title="Measure between two surface points (M)">Measure</button>
       <button type="button" id="btn-section" title="Toggle section plane (X)">Section</button>
     </div>
+    <button type="button" id="btn-import" title="Import an STL or 3MF mesh">Import…</button>
+    <input type="file" id="import-file-input" accept=".stl,.3mf" hidden>
     <div class="toolbar-popover">
       <button type="button" id="btn-export-menu" aria-haspopup="true" aria-expanded="false" title="Export">Export ▾</button>
       <div id="export-popover" class="popover" role="menu" aria-label="Export">
         <button type="button" id="btn-export-stl">Download STL</button>
+        <button type="button" id="btn-export-3mf">Download Bambu .3mf</button>
         <button type="button" id="btn-export-png">Snapshot PNG</button>
       </div>
     </div>
+    <button type="button" id="btn-layout" title="Toggle preview layout">Layout: Side by side</button>
     <button type="button" id="btn-params-toggle" class="active" title="Show or hide parameters">Parameters</button>
     <div id="design-label">No design selected</div>
   </div>
   <div id="main">
     <div id="model-pane">
       <div id="viewport" aria-label="3D model viewport"></div>
-      <div id="pin-markers" aria-hidden="true"></div>
       <div id="pin-form" role="dialog" aria-label="Pin note">
         <div id="pin-form-title">Pin note</div>
         <div id="pin-form-coords">(0, 0, 0)</div>
@@ -812,6 +1052,21 @@
         <div id="pin-form-actions">
           <button type="button" id="btn-pin-cancel">Cancel</button>
           <button type="button" id="btn-pin-save">Save note</button>
+        </div>
+      </div>
+      <div id="import-overlay" role="dialog" aria-label="Import STL or 3MF">
+        <div id="import-dialog">
+          <div id="import-title">Import STL / 3MF</div>
+          <div id="import-file-summary"></div>
+          <label id="import-name-row" for="import-name-input">
+            <span>Design name</span>
+            <input type="text" id="import-name-input" maxlength="64" autocomplete="off" spellcheck="false">
+          </label>
+          <div id="import-error" role="alert"></div>
+          <div id="import-actions">
+            <button type="button" id="btn-import-cancel">Cancel</button>
+            <button type="button" id="btn-import-submit">Import</button>
+          </div>
         </div>
       </div>
       <div id="ask-readout" role="status">
@@ -826,7 +1081,13 @@
       <div id="banner" role="alert"></div>
       <div id="loading">Loading…</div>
       <div id="empty-hint">Waiting for a design…</div>
-      <div id="hud">Demo cube</div>
+      <div id="hud">
+        <span id="hud-text">Demo cube</span>
+        <span id="hud-meta" hidden>
+          <span id="hud-plates" class="hud-plate" hidden></span>
+          <span id="hud-swatches"></span>
+        </span>
+      </div>
       <div id="measure-overlay" role="status">
         <span id="measure-overlay-text"></span>
         <button type="button" id="btn-measure-clear">Clear</button>
@@ -869,6 +1130,18 @@
       <div id="param-scroll">
         <div id="param-form"></div>
         <div id="param-empty">No parameters found.</div>
+        <div id="presets-panel">
+          <button type="button" id="presets-toggle" aria-expanded="true">Presets (<span id="presets-count">0</span>)</button>
+          <div id="presets-list"></div>
+          <div id="presets-save-row">
+            <input type="text" id="preset-name-input" placeholder="Preset name" maxlength="64" autocomplete="off" spellcheck="false">
+            <button type="button" id="btn-preset-save">Save preset</button>
+          </div>
+        </div>
+        <div id="diagnostics-panel">
+          <button type="button" id="diagnostics-toggle" aria-expanded="true">Console (<span id="diagnostics-count">0</span>)</button>
+          <div id="diagnostics-list"></div>
+        </div>
         <div id="history-panel">
           <button type="button" id="history-toggle" aria-expanded="true">History (<span id="history-count">0</span>)</button>
           <div id="history-list"></div>
@@ -901,29 +1174,36 @@
   </div>
 </div>
 <script type="module">
-import * as THREE from 'three';
-import { STLLoader } from 'stl-loader';
-import { OrbitControls } from 'orbit-controls';
 import {
   getPrinterProfile,
   normalizePrinterModel,
-  computeBedCenter,
   evaluateBedFit,
-  cameraPresetPose,
   computeMeasurement,
   sectionPlaneBounds,
-  sectionPlaneEquation,
-  formatSlicePrintBlock
+  formatSlicePrintBlock,
+  formatAskHermesBlock,
+  createRenderCoalescer,
+  normalizeHexColor,
+  normalizeParamOptions,
+  presetValuesDiff,
+  formatDiagnostics,
+  suggestImportDesignName
 } from 'viewer-tools';
+import { createViewerScene } from 'viewer-scene';
 
 const EMBEDDED = window.parent !== window;
 const root = document.documentElement;
 const viewport = document.getElementById('viewport');
 const hud = document.getElementById('hud');
+const hudText = document.getElementById('hud-text');
+const hudMeta = document.getElementById('hud-meta');
+const hudPlates = document.getElementById('hud-plates');
+const hudSwatches = document.getElementById('hud-swatches');
 const banner = document.getElementById('banner');
 const loadingEl = document.getElementById('loading');
 const emptyHint = document.getElementById('empty-hint');
 const designLabel = document.getElementById('design-label');
+const mainEl = document.getElementById('main');
 const sourcePane = document.getElementById('source-pane');
 const sourceEditor = document.getElementById('source-editor');
 const sourceStatus = document.getElementById('source-status');
@@ -937,6 +1217,15 @@ const btnFit = document.getElementById('btn-fit');
 const btnMaterial = document.getElementById('btn-material');
 const btnEdges = document.getElementById('btn-edges');
 const btnParamsToggle = document.getElementById('btn-params-toggle');
+const btnLayout = document.getElementById('btn-layout');
+const btnImport = document.getElementById('btn-import');
+const importFileInput = document.getElementById('import-file-input');
+const importOverlay = document.getElementById('import-overlay');
+const importFileSummary = document.getElementById('import-file-summary');
+const importNameInput = document.getElementById('import-name-input');
+const importError = document.getElementById('import-error');
+const btnImportCancel = document.getElementById('btn-import-cancel');
+const btnImportSubmit = document.getElementById('btn-import-submit');
 const paramPanel = document.getElementById('param-panel');
 const paramForm = document.getElementById('param-form');
 const paramEmpty = document.getElementById('param-empty');
@@ -946,8 +1235,16 @@ const btnApply = document.getElementById('btn-apply');
 const btnSave = document.getElementById('btn-save');
 const btnReset = document.getElementById('btn-reset');
 const paramHint = document.getElementById('param-hint');
+const presetsToggle = document.getElementById('presets-toggle');
+const presetsCount = document.getElementById('presets-count');
+const presetsList = document.getElementById('presets-list');
+const presetNameInput = document.getElementById('preset-name-input');
+const btnPresetSave = document.getElementById('btn-preset-save');
+const diagnosticsPanel = document.getElementById('diagnostics-panel');
+const diagnosticsToggle = document.getElementById('diagnostics-toggle');
+const diagnosticsCount = document.getElementById('diagnostics-count');
+const diagnosticsList = document.getElementById('diagnostics-list');
 const btnPin = document.getElementById('btn-pin');
-const pinMarkersContainer = document.getElementById('pin-markers');
 const pinForm = document.getElementById('pin-form');
 const pinFormCoords = document.getElementById('pin-form-coords');
 const pinFormInput = document.getElementById('pin-form-input');
@@ -969,6 +1266,7 @@ const exportPopover = document.getElementById('export-popover');
 const printerSelect = document.getElementById('printer-profile-select');
 const viewPresetButtons = Array.from(document.querySelectorAll('[data-view-preset]'));
 const btnExportStl = document.getElementById('btn-export-stl');
+const btnExport3mf = document.getElementById('btn-export-3mf');
 const btnExportPng = document.getElementById('btn-export-png');
 const btnSlicePrint = document.getElementById('btn-slice-print');
 const measureOverlay = document.getElementById('measure-overlay');
@@ -1024,6 +1322,18 @@ function themeColor(key, fallback) {
     if (value) return normalizeColor(value, fallback);
   }
   return normalizeColor('', fallback);
+}
+
+function readThemeColors() {
+  return {
+    textPrimary: themeColor('textPrimary', 'CanvasText'),
+    textSecondary: themeColor('textSecondary', 'GrayText'),
+    accent: themeColor('accent', 'Highlight'),
+    stroke: themeColor('stroke', 'GrayText'),
+    card: themeColor('card', 'Canvas'),
+    background: themeColor('background', 'Canvas'),
+    destructive: themeColor('destructive', 'Mark')
+  };
 }
 
 function applyThemeVars(vars) {
@@ -1129,14 +1439,30 @@ function encodeQuery(params) {
 }
 
 async function standaloneRequest(action, payload = {}) {
-  const name = encodeURIComponent(payload.name || payload.design || '');
+  const data = payload && typeof payload === 'object' ? payload : {};
+  const usesPresetName = action === 'preset-save' || action === 'preset-delete';
+  const designRaw = usesPresetName
+    ? typeof data.design === 'string'
+      ? data.design
+      : ''
+    : typeof data.design === 'string' && data.design
+      ? data.design
+      : typeof data.name === 'string'
+        ? data.name
+        : '';
+  const name = encodeURIComponent(designRaw);
+  const jsonOptions = (method, body) => ({
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
   let url = '';
   let options = { method: 'GET' };
 
   if (action === 'designs') {
-    url = `./designs${encodeQuery({ include_examples: payload.includeExamples })}`;
+    url = `./designs${encodeQuery({ include_examples: data.includeExamples })}`;
   } else if (action === 'model') {
-    url = `./model/${name}${encodeQuery({ format: 'json', auto_render: payload.autoRender })}`;
+    url = `./model/${name}${encodeQuery({ format: 'json', auto_render: data.autoRender })}`;
   } else if (action === 'design-source') {
     url = `./design/${name}`;
   } else if (action === 'copy-example') {
@@ -1144,66 +1470,94 @@ async function standaloneRequest(action, payload = {}) {
     options = { method: 'POST' };
   } else if (action === 'apply' || action === 'render') {
     url = './render';
-    options = {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ design: payload.design, params: payload.params || {} })
-    };
+    options = jsonOptions('POST', { design: data.design, params: data.params || {} });
   } else if (action === 'save') {
     url = './save';
-    options = {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ design: payload.design, params: payload.params || {} })
-    };
+    options = jsonOptions('POST', { design: data.design, params: data.params || {} });
   } else if (action === 'save-source') {
     url = `./design/${name}/source`;
-    options = {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ scad: payload.scad })
-    };
+    options = jsonOptions('POST', { scad: data.scad });
   } else if (action === 'notes-list') {
     url = `./notes/${name}`;
   } else if (action === 'notes-add') {
     url = `./notes/${name}`;
-    options = {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        point: payload.point,
-        text: payload.text,
-        author: payload.author
-      })
-    };
+    options = jsonOptions('POST', {
+      point: data.point,
+      text: data.text,
+      author: data.author
+    });
+  } else if (action === 'note-patch') {
+    const noteId = encodeURIComponent(
+      typeof data.noteId === 'string'
+        ? data.noteId
+        : typeof data.note_id === 'string'
+          ? data.note_id
+          : ''
+    );
+    url = `./notes/${name}/${noteId}`;
+    options = jsonOptions('PATCH', { done: Boolean(data.done) });
   } else if (action === 'notes-delete') {
     const noteId = encodeURIComponent(
-      typeof payload.noteId === 'string'
-        ? payload.noteId
-        : typeof payload.note_id === 'string'
-          ? payload.note_id
+      typeof data.noteId === 'string'
+        ? data.noteId
+        : typeof data.note_id === 'string'
+          ? data.note_id
           : ''
     );
     url = `./notes/${name}/${noteId}`;
     options = { method: 'DELETE' };
+  } else if (action === 'export-3mf') {
+    url = `./export/${name}/3mf`;
+    const body = {
+      format: 'json',
+      single_spool: Boolean(data.singleSpool)
+    };
+    if (typeof data.printer === 'string' && data.printer) {
+      body.printer = data.printer;
+    }
+    if (data.params && typeof data.params === 'object' && !Array.isArray(data.params)) {
+      body.params = data.params;
+    }
+    options = jsonOptions('POST', body);
+  } else if (action === 'presets-list') {
+    url = `./presets/${name}`;
+  } else if (action === 'preset-save') {
+    url = `./presets/${name}`;
+    options = jsonOptions('POST', {
+      name: typeof data.name === 'string' ? data.name : '',
+      params: data.params && typeof data.params === 'object' ? data.params : {}
+    });
+  } else if (action === 'preset-delete') {
+    const presetName = encodeURIComponent(typeof data.name === 'string' ? data.name : '');
+    url = `./presets/${name}/${presetName}`;
+    options = { method: 'DELETE' };
+  } else if (action === 'design-import') {
+    url = './designs/import';
+    options = jsonOptions('POST', {
+      name: typeof data.name === 'string' ? data.name : '',
+      filename: typeof data.filename === 'string' ? data.filename : '',
+      data_base64: typeof data.data_base64 === 'string' ? data.data_base64 : ''
+    });
+  } else if (action === 'profiles-list') {
+    url = './profiles';
   } else if (action === 'versions-list') {
     url = `./versions/${name}`;
   } else if (action === 'version-preview') {
     const versionId = encodeURIComponent(
-      typeof payload.versionId === 'string'
-        ? payload.versionId
-        : typeof payload.version_id === 'string'
-          ? payload.version_id
+      typeof data.versionId === 'string'
+        ? data.versionId
+        : typeof data.version_id === 'string'
+          ? data.version_id
           : ''
     );
     url = `./versions/${name}/${versionId}/preview`;
     options = { method: 'POST' };
   } else if (action === 'version-restore') {
     const versionId = encodeURIComponent(
-      typeof payload.versionId === 'string'
-        ? payload.versionId
-        : typeof payload.version_id === 'string'
-          ? payload.version_id
+      typeof data.versionId === 'string'
+        ? data.versionId
+        : typeof data.version_id === 'string'
+          ? data.version_id
           : ''
     );
     url = `./versions/${name}/${versionId}/restore`;
@@ -1213,30 +1567,32 @@ async function standaloneRequest(action, payload = {}) {
   }
 
   const response = await fetch(url, options);
-  let data = null;
+  let responseData = null;
   try {
-    data = await response.json();
+    responseData = await response.json();
   } catch (_err) {
-    data = null;
+    responseData = null;
   }
   if (!response.ok) {
-    const errData = data || { error: 'request_failed', message: `HTTP ${response.status}` };
+    const errData = responseData || { error: 'request_failed', message: `HTTP ${response.status}` };
     throw makeError({ ...errData, status: response.status }, 'Request failed');
   }
-  if (!data || typeof data !== 'object') {
+  if (!responseData || typeof responseData !== 'object') {
     throw makeError({ error: 'invalid_response', message: 'The backend returned an invalid response.' });
   }
-  return data;
+  return responseData;
 }
 
 function api(action, payload = {}) {
   if (!EMBEDDED) return standaloneRequest(action, payload);
   return new Promise((resolve, reject) => {
     const id = `r${++rpcSeq}`;
+    const timeoutMs =
+      action === 'export-3mf' ? 180000 : action === 'design-import' ? 120000 : 80000;
     const timer = window.setTimeout(() => {
       pending.delete(id);
       reject(makeError({ error: 'timeout', message: 'The backend request timed out.' }));
-    }, 80000);
+    }, timeoutMs);
     pending.set(id, { resolve, reject, timer });
     window.parent.postMessage(
       { source: '3d-studio-viewer', type: 'request', id, action, payload },
@@ -1245,348 +1601,25 @@ function api(action, payload = {}) {
   });
 }
 
-// ── Three.js scene ──────────────────────────────────────────────────────────
-
-const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 100000);
-camera.up.set(0, 0, 1);
-camera.position.set(28, -34, 24);
-
-const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.localClippingEnabled = true;
-viewport.appendChild(renderer.domElement);
-
-const controls = new OrbitControls(camera, renderer.domElement);
-controls.enableDamping = true;
-controls.dampingFactor = 0.08;
-controls.target.set(0, 0, 0);
-
-const hemisphere = new THREE.HemisphereLight(new THREE.Color('gray'), new THREE.Color('gray'), 1.25);
-hemisphere.color.setRGB(1, 1, 1);
-hemisphere.groundColor.setRGB(0.65, 0.65, 0.72);
-scene.add(hemisphere);
-const directional = new THREE.DirectionalLight(new THREE.Color('gray'), 2.1);
-directional.color.setRGB(1, 1, 1);
-directional.position.set(60, -80, 120);
-scene.add(directional);
-const fillLight = new THREE.DirectionalLight(new THREE.Color('gray'), 0.65);
-fillLight.color.setRGB(1, 1, 1);
-fillLight.position.set(-50, 70, 40);
-scene.add(fillLight);
-
-const demoGroup = new THREE.Group();
-scene.add(demoGroup);
-const cubeGeometry = new THREE.BoxGeometry(14, 14, 14);
-const cubeMaterial = new THREE.MeshStandardMaterial({
-  color: new THREE.Color('gray'),
-  metalness: 0.15,
-  roughness: 0.55
-});
-const cubeMesh = new THREE.Mesh(cubeGeometry, cubeMaterial);
-demoGroup.add(cubeMesh);
-const cubeEdges = new THREE.LineSegments(
-  new THREE.EdgesGeometry(cubeGeometry, 30),
-  new THREE.LineBasicMaterial({ color: new THREE.Color('gray') })
-);
-demoGroup.add(cubeEdges);
-
-const modelGroup = new THREE.Group();
-modelGroup.visible = false;
-scene.add(modelGroup);
-
-const bedGroup = new THREE.Group();
-scene.add(bedGroup);
-const measureGroup = new THREE.Group();
-scene.add(measureGroup);
-const sectionGuideGroup = new THREE.Group();
-scene.add(sectionGuideGroup);
-const clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
-
-const standardMaterial = new THREE.MeshStandardMaterial({
-  color: new THREE.Color('gray'),
-  metalness: 0.12,
-  roughness: 0.55,
-  side: THREE.DoubleSide
-});
-const normalMaterial = new THREE.MeshNormalMaterial({
-  side: THREE.DoubleSide,
-  flatShading: false
-});
-const edgeMaterial = new THREE.LineBasicMaterial({ color: new THREE.Color('gray') });
-
-let useNormalMaterial = false;
-let edgesVisible = true;
-let modelMesh = null;
-let modelEdges = null;
-let modelGeometry = null;
-let edgesGeometry = null;
-let grid = null;
-
-// STLs are loaded in raw model space (no centering translation), so this
-// offset stays zero. Keep the helpers explicit so any future centering step
-// preserves model-space Pin Note coordinates.
-const modelOffset = new THREE.Vector3(0, 0, 0);
-const pinGroup = new THREE.Group();
-scene.add(pinGroup);
-const pinMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color('gray') });
-const pinSelectedMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color('gray') });
-let pinBadges = [];
-let pinSharedGeometry = null;
-const pinTempVec = new THREE.Vector3();
-const pinCamDir = new THREE.Vector3();
-const raycaster = new THREE.Raycaster();
-const pointerNdc = new THREE.Vector2();
-let pointerDownInfo = null;
-
-function modelPointToWorld(point) {
-  return new THREE.Vector3(
-    Number(point[0]) + modelOffset.x,
-    Number(point[1]) + modelOffset.y,
-    Number(point[2]) + modelOffset.z
-  );
-}
-
-function worldPointToModel(point) {
-  return new THREE.Vector3(
-    point.x - modelOffset.x,
-    point.y - modelOffset.y,
-    point.z - modelOffset.z
-  );
-}
-
-function activeMaterial() {
-  return useNormalMaterial ? normalMaterial : standardMaterial;
-}
-
-function rebuildGrid() {
-  if (grid) {
-    scene.remove(grid);
-    grid.geometry.dispose();
-    grid.material.dispose();
-    grid = null;
-  }
-  const accent = new THREE.Color(themeColor('accent', 'gray'));
-  const stroke = new THREE.Color(themeColor('stroke', 'gray'));
-  grid = new THREE.GridHelper(240, 24, accent, stroke);
-  grid.rotation.x = Math.PI / 2;
-  grid.position.z = -0.01;
-  if (grid.material) {
-    if (Array.isArray(grid.material)) {
-      grid.material.forEach(m => { m.transparent = true; m.opacity = 0.5; });
-    } else {
-      grid.material.transparent = true;
-      grid.material.opacity = 0.5;
-    }
-  }
-  scene.add(grid);
-}
-
-function disposeChildren(group) {
-  const children = group.children.slice();
-  for (const child of children) {
-    group.remove(child);
-    if (child.geometry) child.geometry.dispose();
-    if (child.material) {
-      const materials = Array.isArray(child.material) ? child.material : [child.material];
-      for (const material of materials) {
-        if (material && typeof material.dispose === 'function') material.dispose();
-      }
-    }
-  }
-}
-
-function currentPrinterProfile() {
-  return getPrinterProfile(state.printerProfileId);
-}
-
-function rebuildBed() {
-  disposeChildren(bedGroup);
-  const profile = currentPrinterProfile();
-  if (!profile || !Array.isArray(profile.size) || profile.size.length < 2) {
-    bedGroup.visible = false;
-    return;
-  }
-  bedGroup.visible = true;
-  const bedX = profile.size[0];
-  const bedY = profile.size[1];
-  const accent = new THREE.Color(themeColor('accent', 'gray'));
-  const stroke = new THREE.Color(themeColor('stroke', 'gray'));
-  const fit = evaluateBedFit(state.metrics && state.metrics.bbox, profile);
-
-  const perimeter = new THREE.LineLoop(
-    new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(-bedX / 2, -bedY / 2, 0),
-      new THREE.Vector3(bedX / 2, -bedY / 2, 0),
-      new THREE.Vector3(bedX / 2, bedY / 2, 0),
-      new THREE.Vector3(-bedX / 2, bedY / 2, 0)
-    ]),
-    new THREE.LineBasicMaterial({ color: accent, transparent: true, opacity: 0.85 })
-  );
-  bedGroup.add(perimeter);
-
-  const gridPositions = [];
-  const divisions = 10;
-  for (let index = 1; index < divisions; index += 1) {
-    const x = -bedX / 2 + (bedX * index) / divisions;
-    gridPositions.push(x, -bedY / 2, 0, x, bedY / 2, 0);
-    const y = -bedY / 2 + (bedY * index) / divisions;
-    gridPositions.push(-bedX / 2, y, 0, bedX / 2, y, 0);
-  }
-  const gridGeometry = new THREE.BufferGeometry();
-  gridGeometry.setAttribute('position', new THREE.Float32BufferAttribute(gridPositions, 3));
-  bedGroup.add(
-    new THREE.LineSegments(
-      gridGeometry,
-      new THREE.LineBasicMaterial({ color: stroke, transparent: true, opacity: 0.35 })
-    )
-  );
-
-  const arm = Math.min(bedX, bedY) * 0.08;
-  const crossGeometry = new THREE.BufferGeometry().setFromPoints([
-    new THREE.Vector3(-arm, 0, 0),
-    new THREE.Vector3(arm, 0, 0),
-    new THREE.Vector3(0, -arm, 0),
-    new THREE.Vector3(0, arm, 0)
-  ]);
-  bedGroup.add(
-    new THREE.LineSegments(
-      crossGeometry,
-      new THREE.LineBasicMaterial({ color: stroke, transparent: true, opacity: 0.55 })
-    )
-  );
-
-  const center = fit.bedCenter || computeBedCenter(state.metrics && state.metrics.bbox, profile);
-  bedGroup.position.set(center[0], center[1], -0.02);
-}
-
-function refreshThemeColors() {
-  const accent = themeColor('accent', 'gray');
-  const stroke = themeColor('stroke', 'gray');
-  const destructive = themeColor('destructive', 'gray');
-  cubeMaterial.color.set(accent);
-  cubeEdges.material.color.set(stroke);
-  standardMaterial.color.set(accent);
-  edgeMaterial.color.set(stroke);
-  // Keep studio lighting neutral and bright in both themes so undersides and
-  // through-holes read cleanly against either background.
-  hemisphere.color.setRGB(1, 1, 1);
-  hemisphere.groundColor.setRGB(0.65, 0.65, 0.72);
-  directional.color.setRGB(1, 1, 1);
-  fillLight.color.setRGB(1, 1, 1);
-  pinMaterial.color.set(accent);
-  pinSelectedMaterial.color.set(destructive);
-  rebuildGrid();
-  rebuildBed();
-  if (state.sectionMode) updateSectionFromState();
-}
-
-function resize() {
-  const width = Math.max(1, viewport.clientWidth);
-  const height = Math.max(1, viewport.clientHeight);
-  renderer.setSize(width, height, false);
-  camera.aspect = width / height;
-  camera.updateProjectionMatrix();
-}
-
-function fitObject(object) {
-  const box = new THREE.Box3().setFromObject(object);
-  if (box.isEmpty()) return;
-  const center = box.getCenter(new THREE.Vector3());
-  const size = box.getSize(new THREE.Vector3());
-  const maxDim = Math.max(size.x, size.y, size.z, 1);
-  const distance = maxDim * 2.4;
-  const direction = new THREE.Vector3(1, -1.15, 0.85).normalize();
-  camera.position.copy(center).addScaledVector(direction, distance);
-  camera.near = Math.max(distance / 1000, 0.01);
-  camera.far = Math.max(distance * 100, 1000);
-  camera.updateProjectionMatrix();
-  controls.target.copy(center);
-  controls.update();
-}
-
-function fitView() {
-  if (modelGroup.visible) {
-    fitObject(modelGroup);
-  } else {
-    fitObject(demoGroup);
-  }
-}
-
-function setMaterialMode(normalMode) {
-  useNormalMaterial = normalMode;
-  if (modelMesh) modelMesh.material = activeMaterial();
-  btnMaterial.textContent = normalMode ? 'Material: Normal' : 'Material: Standard';
-  btnMaterial.classList.toggle('active', normalMode);
-}
-
-function setEdgesVisible(visible) {
-  edgesVisible = visible;
-  if (modelEdges) modelEdges.visible = visible;
-  btnEdges.classList.toggle('active', visible);
-}
-
-function disposeModelGeometry() {
-  if (modelMesh) {
-    modelGroup.remove(modelMesh);
-    modelMesh = null;
-  }
-  if (modelEdges) {
-    modelGroup.remove(modelEdges);
-    modelEdges = null;
-  }
-  if (edgesGeometry) {
-    edgesGeometry.dispose();
-    edgesGeometry = null;
-  }
-  if (modelGeometry) {
-    modelGeometry.dispose();
-    modelGeometry = null;
-  }
-}
-
-function base64ToArrayBuffer(base64) {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes.buffer;
-}
-
-const stlLoader = new STLLoader();
-
-function loadModelGeometryFromBase64(base64, { autoFrame }) {
-  const buffer = base64ToArrayBuffer(base64);
-  const geometry = stlLoader.parse(buffer);
-  geometry.computeVertexNormals();
-  geometry.computeBoundingBox();
-  geometry.computeBoundingSphere();
-  disposeModelGeometry();
-  modelGeometry = geometry;
-  edgesGeometry = new THREE.EdgesGeometry(geometry, 30);
-  modelMesh = new THREE.Mesh(geometry, activeMaterial());
-  modelGroup.add(modelMesh);
-  modelEdges = new THREE.LineSegments(edgesGeometry, edgeMaterial);
-  modelEdges.visible = edgesVisible;
-  modelGroup.add(modelEdges);
-  modelGroup.visible = true;
-  demoGroup.visible = false;
-  if (autoFrame) fitView();
-  rebuildPinMarkers();
-}
-
 // ── Viewer state ────────────────────────────────────────────────────────────
 
 const state = {
   design: null,
   readonly: false,
   designReadonly: false,
+  compact: false,
   scadSaved: '',
   params: [],
   values: {},
   savedValues: {},
   metrics: null,
+  palette: [],
+  monochrome: true,
+  plates: null,
+  presets: {},
+  presetsOpen: true,
+  diagnostics: { warnings: [], echoes: [], totalCount: 0, hasWarnings: false },
+  diagnosticsOpen: true,
   paramPanelOpen: true,
   autoApply: false,
   hasPreviewOverride: false,
@@ -1594,6 +1627,7 @@ const state = {
   pinMode: false,
   measureMode: false,
   measurePoints: [],
+  measureScreen: null,
   sectionMode: false,
   sectionAxis: 'z',
   sectionSlider: 500,
@@ -1608,14 +1642,61 @@ const state = {
   versions: [],
   currentVersion: null,
   previewingVersion: null,
-  historyOpen: true
+  historyOpen: true,
+  layoutMode: 'side',
+  useNormalMaterial: false,
+  edgesVisible: true,
+  importing: false,
+  importingFile: null,
+  exporting3mf: false
 };
 
 const localNotesByDesign = new Map();
-let autoApplyTimer = 0;
-let renderInFlight = false;
-let queuedPreviewParams = null;
-let renderGeneration = 0;
+
+const scene = createViewerScene(viewport, {
+  onSurfaceHit: hit => {
+    if (!state.design || !hit || !Array.isArray(hit.point)) return;
+    if (hit.shiftKey || hit.mode === 'pin') {
+      openPinForm(hit.point);
+      return;
+    }
+    if (hit.mode === 'measure') {
+      handleMeasureClick(hit.point);
+    }
+  },
+  onPinClick: noteId => {
+    if (noteId) selectNote(noteId);
+  }
+});
+
+const renderCoalescer = createRenderCoalescer({
+  debounceMs: 400,
+  execute: async payload => {
+    showLoading('Rendering…');
+    emitStatus('rendering', { design: payload.design });
+    return api('apply', { design: payload.design, params: payload.params });
+  },
+  onResult: (result, payload) => {
+    applyPreviewResult(result, payload);
+    hideLoading();
+  },
+  onError: (err, payload) => {
+    if (state.design !== payload.design) return;
+    const message = friendlyError(err);
+    showBanner(message);
+    emitStatus('error', { design: payload.design, message });
+    hideLoading();
+  },
+  onSuperseded: () => {
+    window.setTimeout(() => {
+      if (!renderCoalescer.isPending()) hideLoading();
+    }, 0);
+  }
+});
+
+function refreshThemeColors() {
+  scene.applyTheme(readThemeColors());
+}
 
 function cloneValues(values) {
   const copy = {};
@@ -1651,6 +1732,17 @@ function getChangedNames() {
   return changed;
 }
 
+function changedParamEntries() {
+  const entries = [];
+  for (const param of state.params) {
+    const name = param.name;
+    if (!valuesEqual(state.values[name], state.savedValues[name])) {
+      entries.push({ name, value: state.values[name], saved: state.savedValues[name] });
+    }
+  }
+  return entries;
+}
+
 function updateDirtyUi() {
   const changed = getChangedNames();
   const sourceDirty = sourceEditor.value !== state.scadSaved;
@@ -1673,6 +1765,24 @@ function isEditingLocked() {
   return Boolean(state.designReadonly || state.previewingVersion);
 }
 
+function updatePresetControls() {
+  const readOnly =
+    !state.design ||
+    state.designReadonly ||
+    Boolean(state.previewingVersion) ||
+    state.busy ||
+    state.importing;
+  presetNameInput.disabled = readOnly;
+  btnPresetSave.disabled = readOnly || !presetNameInput.value.trim();
+}
+
+function updateImportControls() {
+  btnImport.disabled = state.importing;
+  btnImportSubmit.disabled = state.importing || !state.importingFile;
+  btnImportSubmit.textContent = state.importing ? 'Importing…' : 'Import';
+  importNameInput.disabled = state.importing;
+}
+
 function updateActionButtons() {
   const previewing = isVersionPreviewing();
   const locked = isEditingLocked();
@@ -1684,7 +1794,7 @@ function updateActionButtons() {
   btnSourceRevert.disabled = previewing || sourceEditor.value === state.scadSaved;
   btnSourceCopy.disabled = !state.design || !state.designReadonly || state.busy;
   autoApplyToggle.disabled = previewing;
-  for (const el of paramForm.querySelectorAll('input, select')) {
+  for (const el of paramForm.querySelectorAll('input, select, .param-reset')) {
     el.disabled = previewing;
   }
   btnPin.disabled = !state.design;
@@ -1693,9 +1803,13 @@ function updateActionButtons() {
   btnAskHermes.disabled = !state.design;
   btnSlicePrint.disabled = !state.design;
   btnExportStl.disabled = !state.currentStlBase64;
+  btnExport3mf.disabled = !state.design || state.exporting3mf;
   btnExportPng.disabled = !state.design;
   btnVersionRestore.disabled = !previewing || state.busy;
   btnVersionBack.disabled = !previewing || state.busy;
+  btnImport.disabled = state.importing;
+  updatePresetControls();
+  updateImportControls();
   paramHint.textContent = previewing
     ? 'Previewing a saved version (read-only) — restore to edit or go back.'
     : 'Bundled example is read-only — copy it to your workspace to save changes.';
@@ -1710,9 +1824,104 @@ function fmtNumber(value, digits = 2) {
   return fixed.replace(/\.?0+$/, '') || '0';
 }
 
+function currentPrinterProfile() {
+  return getPrinterProfile(state.printerProfileId);
+}
+
+function updateHud() {
+  const metrics = state.metrics;
+  let base = scene.isModelVisible() ? 'Model loaded' : 'Demo cube';
+  if (metrics && metrics.bbox) {
+    const size = metrics.bbox.size || [0, 0, 0];
+    const dims = size.map(value => fmtNumber(value)).join(' × ');
+    const tris = typeof metrics.triangles === 'number' ? metrics.triangles : 0;
+    const volume = fmtNumber(metrics.volume || 0, 1);
+    const watertight = metrics.watertight ? 'watertight' : 'open';
+    base = `${dims} mm · ${tris} tris · ${volume} mm³ · ${watertight}`;
+  }
+  const profile = currentPrinterProfile();
+  let suffix = '';
+  let danger = false;
+  if (profile && profile.size && metrics && metrics.bbox) {
+    const fit = evaluateBedFit(metrics.bbox, profile);
+    const parts = [fit.summary];
+    if (!fit.fits) danger = true;
+    if (fit.belowBed) {
+      danger = true;
+      parts.push('Z < 0');
+    }
+    suffix = ` · ${parts.join(' · ')}`;
+  }
+  hudText.textContent = `${base}${suffix}`;
+  hud.classList.toggle('danger', danger);
+  renderHudMeta();
+}
+
+function renderHudMeta() {
+  if (!hudMeta) return;
+  const showSwatches =
+    !state.monochrome && Array.isArray(state.palette) && state.palette.length > 0;
+  const plates = state.plates && typeof state.plates === 'object' ? state.plates : null;
+  const plateCount = plates && Number.isFinite(Number(plates.count)) ? Number(plates.count) : 0;
+  const showPlate = plateCount > 1;
+  hudMeta.hidden = !(showSwatches || showPlate);
+  if (hudSwatches) {
+    hudSwatches.textContent = '';
+    if (showSwatches) {
+      for (const part of state.palette) {
+        if (!part || typeof part !== 'object') continue;
+        const swatch = document.createElement('span');
+        swatch.className = 'hud-swatch';
+        const color = normalizeHexColor(part.color);
+        if (color) swatch.style.backgroundColor = color;
+        const name = typeof part.name === 'string' && part.name ? part.name : 'filament';
+        swatch.title =
+          part.filament !== undefined && part.filament !== null
+            ? `${name} · filament ${part.filament}`
+            : name;
+        hudSwatches.appendChild(swatch);
+      }
+    }
+  }
+  if (hudPlates) {
+    if (showPlate) {
+      const current = Number.isFinite(Number(plates.current)) ? Number(plates.current) : 1;
+      hudPlates.textContent = `Plate ${current}/${plateCount}`;
+      hudPlates.hidden = false;
+    } else {
+      hudPlates.textContent = '';
+      hudPlates.hidden = true;
+    }
+  }
+}
+
+function refreshBedAndFit() {
+  const bbox = state.metrics && state.metrics.bbox ? state.metrics.bbox : null;
+  scene.setBuildPlate(currentPrinterProfile(), bbox);
+  updateHud();
+  if (state.sectionMode) updateSectionFromState();
+}
+
 function updateMetrics(metrics) {
   state.metrics = metrics || null;
   refreshBedAndFit();
+}
+
+function currentSceneBBox() {
+  if (state.metrics && state.metrics.bbox) return state.metrics.bbox;
+  return scene.getBoundingBox();
+}
+
+function applyCameraPreset(preset) {
+  scene.setCameraPreset(preset, currentSceneBBox());
+}
+
+function fitView() {
+  scene.fitView(currentSceneBBox());
+}
+
+function resize() {
+  scene.resize();
 }
 
 function setTab(tab) {
@@ -1720,9 +1929,8 @@ function setTab(tab) {
   sourcePane.classList.toggle('visible', sourceVisible);
   tabModel.classList.toggle('active', !sourceVisible);
   tabSource.classList.toggle('active', sourceVisible);
-  if (!sourceVisible) {
-    resize();
-  }
+  scene.setPinBadgesVisible(!sourceVisible);
+  if (!sourceVisible) resize();
 }
 
 function setParamPanelOpen(open) {
@@ -1783,6 +1991,7 @@ function syncParamControl(name, value) {
   const numberInput = row.querySelector('input[type="number"]');
   const rangeInput = row.querySelector('input[type="range"]');
   const textInput = row.querySelector('input[type="text"]');
+  const colorInput = row.querySelector('input[type="color"]');
   const selectInput = row.querySelector('select');
   const checkbox = row.querySelector('input[type="checkbox"]');
   if (checkbox) {
@@ -1798,17 +2007,31 @@ function syncParamControl(name, value) {
   if (textInput && document.activeElement !== textInput) {
     textInput.value = String(value);
   }
+  if (colorInput) {
+    const normalized = normalizeHexColor(value);
+    if (normalized) {
+      colorInput.value = normalized.toLowerCase();
+      const hex = row.querySelector('.param-color-hex');
+      if (hex) hex.textContent = normalized;
+    }
+  }
 }
 
 function scheduleAutoApply() {
-  if (!state.autoApply) return;
-  if (autoApplyTimer) window.clearTimeout(autoApplyTimer);
-  autoApplyTimer = window.setTimeout(() => {
-    autoApplyTimer = 0;
-    if (!state.autoApply || !state.design) return;
-    if (getChangedNames().length === 0 && !state.hasPreviewOverride) return;
-    requestPreview(cloneValues(state.values));
-  }, 400);
+  if (!state.autoApply || !state.design || isVersionPreviewing()) return;
+  if (getChangedNames().length === 0 && !state.hasPreviewOverride) return;
+  renderCoalescer.schedule({
+    design: state.design,
+    params: cloneValues(state.values)
+  });
+}
+
+function requestPreview(params) {
+  if (!state.design || isVersionPreviewing()) return null;
+  return renderCoalescer.runNow({
+    design: state.design,
+    params: cloneValues(params)
+  });
 }
 
 function updateParamValue(name, value) {
@@ -1852,22 +2075,35 @@ function buildParamRow(param) {
   dot.className = 'param-dirty-dot';
   dot.title = 'Modified vs saved';
   labelLine.appendChild(dot);
+  const resetButton = document.createElement('button');
+  resetButton.type = 'button';
+  resetButton.className = 'param-reset';
+  resetButton.title = 'Reset parameter to saved value';
+  resetButton.textContent = '↺';
+  resetButton.addEventListener('click', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    const savedValue = state.savedValues[name];
+    updateParamValue(name, savedValue);
+  });
+  labelLine.appendChild(resetButton);
   row.appendChild(labelLine);
 
   const controls = document.createElement('div');
   controls.className = 'param-controls';
+  const normalizedOptions = normalizeParamOptions(param.options);
 
-  if (Array.isArray(param.options) && param.options.length > 0) {
+  if (normalizedOptions.length > 0) {
     const select = document.createElement('select');
     select.title = param.comment || name;
-    const optionStrings = param.options.map(option => String(option));
-    if (!optionStrings.includes(String(current))) {
-      optionStrings.unshift(String(current));
+    const optionEntries = normalizedOptions.slice();
+    if (!optionEntries.some(entry => String(entry.value) === String(current))) {
+      optionEntries.unshift({ label: String(current), value: current });
     }
-    for (const option of optionStrings) {
+    for (const entry of optionEntries) {
       const el = document.createElement('option');
-      el.value = option;
-      el.textContent = option;
+      el.value = String(entry.value);
+      el.textContent = entry.label;
       select.appendChild(el);
     }
     select.value = String(current);
@@ -1947,6 +2183,36 @@ function buildParamRow(param) {
       updateParamValue(name, value);
     });
     controls.appendChild(numberInput);
+  } else if (param.type === 'color') {
+    const normalized = normalizeHexColor(current);
+    if (normalized) {
+      const colorInput = document.createElement('input');
+      colorInput.type = 'color';
+      colorInput.value = normalized.toLowerCase();
+      colorInput.title = param.comment || name;
+      const hex = document.createElement('span');
+      hex.className = 'param-color-hex';
+      hex.textContent = normalized;
+      const handleColor = () => {
+        const next = normalizeHexColor(colorInput.value);
+        if (!next) return;
+        hex.textContent = next;
+        updateParamValue(name, next);
+      };
+      colorInput.addEventListener('input', handleColor);
+      colorInput.addEventListener('change', handleColor);
+      controls.appendChild(colorInput);
+      controls.appendChild(hex);
+    } else {
+      const textInput = document.createElement('input');
+      textInput.type = 'text';
+      textInput.value = String(current);
+      textInput.title = param.comment || name;
+      textInput.addEventListener('input', () => {
+        updateParamValue(name, textInput.value);
+      });
+      controls.appendChild(textInput);
+    }
   } else {
     const textInput = document.createElement('input');
     textInput.type = 'text';
@@ -1998,6 +2264,148 @@ function rebuildParamPanel() {
   updateDirtyUi();
 }
 
+// ── Presets and OpenSCAD diagnostics ────────────────────────────────────────
+
+function renderPresets() {
+  const presets = state.presets && typeof state.presets === 'object' ? state.presets : {};
+  const names = Object.keys(presets);
+  presetsCount.textContent = String(names.length);
+  presetsToggle.setAttribute('aria-expanded', String(Boolean(state.presetsOpen)));
+  presetsList.style.display = state.presetsOpen ? 'flex' : 'none';
+  presetsList.textContent = '';
+  if (names.length === 0) {
+    const empty = document.createElement('div');
+    empty.id = 'presets-empty';
+    empty.textContent = 'No presets yet.';
+    presetsList.appendChild(empty);
+  } else {
+    for (const name of names) {
+      const row = document.createElement('div');
+      row.className = 'preset-row';
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'preset-chip';
+      chip.textContent = name;
+      chip.title = `Apply preset ${name}`;
+      chip.addEventListener('click', () => applyPreset(name));
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'preset-delete';
+      del.title = `Delete preset ${name}`;
+      del.textContent = '×';
+      del.disabled =
+        !state.design ||
+        state.designReadonly ||
+        Boolean(state.previewingVersion) ||
+        state.busy;
+      del.addEventListener('click', event => {
+        event.stopPropagation();
+        deletePreset(name);
+      });
+      row.appendChild(chip);
+      row.appendChild(del);
+      presetsList.appendChild(row);
+    }
+  }
+  updatePresetControls();
+}
+
+function applyPreset(name) {
+  if (!state.design || isVersionPreviewing()) return;
+  const presets = state.presets && typeof state.presets === 'object' ? state.presets : {};
+  const preset = presets[name];
+  if (!preset || typeof preset !== 'object') return;
+  const merged = presetValuesDiff(preset, state.savedValues);
+  state.values = { ...state.values, ...merged };
+  for (const param of state.params) {
+    if (param && param.name in state.values) {
+      syncParamControl(param.name, state.values[param.name]);
+    }
+  }
+  updateDirtyUi();
+  requestPreview(cloneValues(state.values));
+}
+
+async function savePreset() {
+  if (!state.design || state.designReadonly || isVersionPreviewing() || state.busy) return;
+  const presetName = presetNameInput.value.trim();
+  if (!presetName) {
+    presetNameInput.focus();
+    return;
+  }
+  const designName = state.design;
+  btnPresetSave.disabled = true;
+  try {
+    const result = await api('preset-save', {
+      design: designName,
+      name: presetName,
+      params: cloneValues(state.values)
+    });
+    if (state.design !== designName) return;
+    if (result && result.presets && typeof result.presets === 'object') {
+      state.presets = result.presets;
+    } else {
+      state.presets = {
+        ...(state.presets && typeof state.presets === 'object' ? state.presets : {}),
+        [presetName]: cloneValues(state.values)
+      };
+    }
+    presetNameInput.value = '';
+    renderPresets();
+  } catch (err) {
+    showBanner(friendlyError(err));
+    updatePresetControls();
+  }
+}
+
+async function deletePreset(name) {
+  if (!state.design || state.designReadonly || isVersionPreviewing() || state.busy) return;
+  const designName = state.design;
+  try {
+    const result = await api('preset-delete', { design: designName, name });
+    if (state.design !== designName) return;
+    if (result && result.presets && typeof result.presets === 'object') {
+      state.presets = result.presets;
+    } else {
+      const next = { ...(state.presets && typeof state.presets === 'object' ? state.presets : {}) };
+      delete next[name];
+      state.presets = next;
+    }
+    renderPresets();
+  } catch (err) {
+    showBanner(friendlyError(err));
+  }
+}
+
+function applyDiagnostics(warnings, echoes) {
+  state.diagnostics = formatDiagnostics(warnings, echoes);
+  renderDiagnostics();
+}
+
+function renderDiagnostics() {
+  const diag =
+    state.diagnostics && typeof state.diagnostics === 'object'
+      ? state.diagnostics
+      : formatDiagnostics([], []);
+  diagnosticsCount.textContent = String(diag.totalCount);
+  diagnosticsPanel.style.display = diag.totalCount > 0 ? 'block' : 'none';
+  diagnosticsToggle.setAttribute('aria-expanded', String(Boolean(state.diagnosticsOpen)));
+  diagnosticsList.style.display = state.diagnosticsOpen ? 'flex' : 'none';
+  diagnosticsList.textContent = '';
+  for (const line of diag.warnings) {
+    const row = document.createElement('div');
+    row.className = 'diag-row diag-warning';
+    row.textContent = `warning: ${line}`;
+    diagnosticsList.appendChild(row);
+  }
+  for (const line of diag.echoes) {
+    const row = document.createElement('div');
+    row.className = 'diag-row diag-echo';
+    row.textContent = `echo: ${line}`;
+    diagnosticsList.appendChild(row);
+  }
+}
+
 // ── Build plate, measurement, section plane, export, history ────────────────
 
 function persistPrinterProfile(printer) {
@@ -2044,258 +2452,31 @@ function applyHostDefaultPrinter(raw) {
   setPrinterProfile(normalized, { persist: false, manual: false });
 }
 
-function refreshBedAndFit() {
-  rebuildBed();
-  updateHud();
-  if (state.sectionMode) updateSectionFromState();
-}
-
-function updateHud() {
-  const metrics = state.metrics;
-  let base = modelGroup.visible ? 'Model loaded' : 'Demo cube';
-  if (metrics && metrics.bbox) {
-    const size = metrics.bbox.size || [0, 0, 0];
-    const dims = size.map(value => fmtNumber(value)).join(' × ');
-    const tris = typeof metrics.triangles === 'number' ? metrics.triangles : 0;
-    const volume = fmtNumber(metrics.volume || 0, 1);
-    const watertight = metrics.watertight ? 'watertight' : 'open';
-    base = `${dims} mm · ${tris} tris · ${volume} mm³ · ${watertight}`;
-  }
-  const profile = currentPrinterProfile();
-  let suffix = '';
-  let danger = false;
-  if (profile && profile.size && metrics && metrics.bbox) {
-    const fit = evaluateBedFit(metrics.bbox, profile);
-    const parts = [fit.summary];
-    if (!fit.fits) danger = true;
-    if (fit.belowBed) {
-      danger = true;
-      parts.push('Z < 0');
+function setLayoutMode(mode, { persist = false } = {}) {
+  const next = mode === 'above' ? 'above' : 'side';
+  state.layoutMode = next;
+  mainEl.classList.toggle('layout-above', next === 'above');
+  btnLayout.textContent = next === 'above' ? 'Layout: Preview above' : 'Layout: Side by side';
+  btnLayout.classList.toggle('active', next === 'above');
+  btnLayout.setAttribute('aria-pressed', String(next === 'above'));
+  if (persist) {
+    if (EMBEDDED) {
+      window.parent.postMessage(
+        { source: '3d-studio-viewer', type: 'layout-mode-set', mode: next },
+        '*'
+      );
+    } else {
+      try {
+        window.localStorage.setItem('3d-studio:layout-mode', next);
+      } catch (_err) {
+        // Storage is best-effort on opaque origins.
+      }
     }
-    suffix = ` · ${parts.join(' · ')}`;
   }
-  hud.textContent = `${base}${suffix}`;
-  hud.classList.toggle('danger', danger);
-}
-
-function sceneBBox() {
-  const target = modelGroup.visible ? modelGroup : demoGroup;
-  const box = new THREE.Box3().setFromObject(target);
-  if (box.isEmpty()) return null;
-  return {
-    min: box.min.toArray(),
-    max: box.max.toArray(),
-    size: box.getSize(new THREE.Vector3()).toArray()
-  };
-}
-
-function applyCameraPreset(preset) {
-  const bbox = sceneBBox();
-  if (!bbox) return;
-  const pose = cameraPresetPose(bbox, preset);
-  camera.position.set(pose.position[0], pose.position[1], pose.position[2]);
-  camera.near = pose.near;
-  camera.far = pose.far;
-  camera.updateProjectionMatrix();
-  controls.target.set(pose.target[0], pose.target[1], pose.target[2]);
-  controls.update();
-}
-
-function measurePointRadius() {
-  return Math.max(pinRadius() * 0.85, 0.05);
-}
-
-function drawMeasurePoint(point, color, radius) {
-  const material = new THREE.MeshBasicMaterial({
-    color,
-    depthTest: false,
-    depthWrite: false
-  });
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 16, 12), material);
-  mesh.position.set(point[0], point[1], point[2]);
-  mesh.renderOrder = 999;
-  measureGroup.add(mesh);
-}
-
-function drawMeasureLine(p1, p2, color) {
-  const geometry = new THREE.BufferGeometry().setFromPoints([
-    new THREE.Vector3(p1[0], p1[1], p1[2]),
-    new THREE.Vector3(p2[0], p2[1], p2[2])
-  ]);
-  const material = new THREE.LineBasicMaterial({
-    color,
-    depthTest: false,
-    depthWrite: false,
-    transparent: true
-  });
-  const line = new THREE.Line(geometry, material);
-  line.renderOrder = 999;
-  measureGroup.add(line);
-}
-
-function clearMeasurement() {
-  state.measurePoints = [];
-  disposeChildren(measureGroup);
-  measureOverlay.classList.remove('visible');
-  measureOverlayText.textContent = '';
-}
-
-function handleMeasureClick(modelPoint) {
-  const point = modelPoint && typeof modelPoint.toArray === 'function'
-    ? modelPoint.toArray().map(Number)
-    : [Number(modelPoint?.[0]) || 0, Number(modelPoint?.[1]) || 0, Number(modelPoint?.[2]) || 0];
-  if (state.measurePoints.length >= 2) {
-    disposeChildren(measureGroup);
-    state.measurePoints = [];
+  resize();
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => resize());
   }
-  state.measurePoints.push(point);
-  disposeChildren(measureGroup);
-  const accent = new THREE.Color(themeColor('accent', 'gray'));
-  const radius = measurePointRadius();
-  if (state.measurePoints.length === 1) {
-    drawMeasurePoint(point, accent, radius);
-    measureOverlayText.textContent = `Point A (${fmtNumber(point[0], 1)}, ${fmtNumber(point[1], 1)}, ${fmtNumber(point[2], 1)}) — pick point B`;
-    measureOverlay.classList.add('visible');
-    return;
-  }
-  const measurement = computeMeasurement(state.measurePoints[0], state.measurePoints[1]);
-  drawMeasurePoint(measurement.p1, accent, radius * 1.1);
-  drawMeasurePoint(measurement.p2, accent, radius * 1.1);
-  drawMeasureLine(measurement.p1, measurement.p2, accent);
-  measureOverlayText.textContent = measurement.label;
-  measureOverlay.classList.add('visible');
-}
-
-function setPinMode(active) {
-  state.pinMode = Boolean(active);
-  if (state.pinMode && state.measureMode) {
-    state.measureMode = false;
-    btnMeasure.classList.remove('active');
-    clearMeasurement();
-  }
-  btnPin.classList.toggle('active', state.pinMode);
-}
-
-function setMeasureMode(active) {
-  state.measureMode = Boolean(active);
-  if (state.measureMode && state.pinMode) {
-    state.pinMode = false;
-    btnPin.classList.remove('active');
-  }
-  btnMeasure.classList.toggle('active', state.measureMode);
-  if (!state.measureMode) clearMeasurement();
-}
-
-function applyClippingMaterials(active) {
-  const planes = active ? [clipPlane] : [];
-  standardMaterial.clippingPlanes = planes;
-  normalMaterial.clippingPlanes = planes;
-  edgeMaterial.clippingPlanes = planes;
-  standardMaterial.needsUpdate = true;
-  normalMaterial.needsUpdate = true;
-  edgeMaterial.needsUpdate = true;
-}
-
-function syncSectionUi() {
-  sectionOverlay.classList.toggle('visible', Boolean(state.sectionMode));
-  btnSection.classList.toggle('active', Boolean(state.sectionMode));
-  sectionSlider.value = String(state.sectionSlider);
-  btnSectionFlip.classList.toggle('active', Boolean(state.sectionFlipped));
-  for (const button of sectionAxisButtons) {
-    button.classList.toggle('active', button.dataset.sectionAxis === state.sectionAxis);
-  }
-}
-
-function updateSectionFromState() {
-  if (!state.sectionMode) {
-    applyClippingMaterials(false);
-    disposeChildren(sectionGuideGroup);
-    return;
-  }
-  syncSectionUi();
-  const bbox = state.metrics && state.metrics.bbox;
-  const axis = state.sectionAxis;
-  if (
-    !bbox ||
-    !Array.isArray(bbox.min) ||
-    !Array.isArray(bbox.max) ||
-    bbox.min.length < 3 ||
-    bbox.max.length < 3
-  ) {
-    applyClippingMaterials(false);
-    disposeChildren(sectionGuideGroup);
-    sectionReadout.textContent = `${axis.toUpperCase()} = —`;
-    return;
-  }
-  const bounds = sectionPlaneBounds(bbox, axis);
-  const sliderFraction = Math.max(0, Math.min(1000, Number(state.sectionSlider) || 0)) / 1000;
-  const position = bounds.min + sliderFraction * bounds.span;
-  const equation = sectionPlaneEquation(axis, position, state.sectionFlipped);
-  clipPlane.normal.set(equation.normal[0], equation.normal[1], equation.normal[2]);
-  clipPlane.constant = equation.constant;
-  applyClippingMaterials(true);
-  sectionReadout.textContent = `${axis.toUpperCase()} = ${fmtNumber(position, 1)} mm`;
-
-  disposeChildren(sectionGuideGroup);
-  const min = bbox.min.map(Number);
-  const max = bbox.max.map(Number);
-  const size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
-  const center = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
-  let width = Math.max(size[0], 0.1);
-  let height = Math.max(size[1], 0.1);
-  const guidePosition = [center[0], center[1], position];
-  const guideRotation = [0, 0, 0];
-  if (axis === 'x') {
-    width = Math.max(size[2], 0.1);
-    height = Math.max(size[1], 0.1);
-    guidePosition.splice(0, 3, position, center[1], center[2]);
-    guideRotation[1] = Math.PI / 2;
-  } else if (axis === 'y') {
-    width = Math.max(size[0], 0.1);
-    height = Math.max(size[2], 0.1);
-    guidePosition.splice(0, 3, center[0], position, center[2]);
-    guideRotation[0] = Math.PI / 2;
-  }
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(width, height),
-    new THREE.MeshBasicMaterial({
-      color: themeColor('accent', 'gray'),
-      transparent: true,
-      opacity: 0.08,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      clippingPlanes: []
-    })
-  );
-  mesh.position.set(guidePosition[0], guidePosition[1], guidePosition[2]);
-  mesh.rotation.set(guideRotation[0], guideRotation[1], guideRotation[2]);
-  sectionGuideGroup.add(mesh);
-  const border = new THREE.LineSegments(
-    new THREE.EdgesGeometry(mesh.geometry),
-    new THREE.LineBasicMaterial({
-      color: themeColor('accent', 'gray'),
-      transparent: true,
-      opacity: 0.65,
-      clippingPlanes: []
-    })
-  );
-  border.position.copy(mesh.position);
-  border.rotation.copy(mesh.rotation);
-  sectionGuideGroup.add(border);
-}
-
-function setSectionMode(active) {
-  state.sectionMode = Boolean(active);
-  if (!state.sectionMode) {
-    applyClippingMaterials(false);
-    disposeChildren(sectionGuideGroup);
-    sectionOverlay.classList.remove('visible');
-    btnSection.classList.remove('active');
-    return;
-  }
-  renderer.localClippingEnabled = true;
-  syncSectionUi();
-  updateSectionFromState();
 }
 
 function rememberStl(base64, filename) {
@@ -2316,8 +2497,12 @@ function triggerDownload(url, filename) {
 
 function downloadCurrentStl() {
   if (!state.currentStlBase64) return;
-  const buffer = base64ToArrayBuffer(state.currentStlBase64);
-  const blob = new Blob([buffer], { type: 'application/sla' });
+  const binary = atob(state.currentStlBase64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  const blob = new Blob([bytes.buffer], { type: 'application/sla' });
   const url = URL.createObjectURL(blob);
   const filename = state.currentStlFilename || `${state.design || 'model'}.stl`;
   triggerDownload(url, filename);
@@ -2331,28 +2516,71 @@ function downloadCurrentStl() {
 }
 
 function snapshotPng() {
-  renderer.render(scene, camera);
-  const source = renderer.domElement;
-  const output = document.createElement('canvas');
-  output.width = source.width;
-  output.height = source.height;
-  const context = output.getContext('2d');
-  if (!context) return;
-  const bodyBg = getComputedStyle(document.body).backgroundColor;
-  context.fillStyle =
-    bodyBg && bodyBg !== 'rgba(0, 0, 0, 0)' && bodyBg !== 'transparent'
-      ? bodyBg
-      : themeColor('background', 'Canvas');
-  context.fillRect(0, 0, output.width, output.height);
-  context.drawImage(source, 0, 0);
-  let dataUrl = '';
-  try {
-    dataUrl = output.toDataURL('image/png');
-  } catch (_err) {
-    return;
-  }
+  const bgColor = themeColor('background', 'Canvas');
+  const dataUrl = scene.snapshotPng(bgColor);
   if (!dataUrl) return;
   triggerDownload(dataUrl, `${state.design || 'model'}-snapshot.png`);
+}
+
+function decodeBase64Bytes(base64) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+async function export3mf() {
+  if (!state.design || state.exporting3mf) return;
+  const designName = state.design;
+  state.exporting3mf = true;
+  updateActionButtons();
+  showLoading('Exporting 3MF…');
+  try {
+    const payload = { design: designName };
+    if (state.printerProfileId && state.printerProfileId !== 'off') {
+      payload.printer = state.printerProfileId;
+    }
+    const changed = {};
+    for (const key of getChangedNames()) {
+      if (Object.prototype.hasOwnProperty.call(state.values, key)) {
+        changed[key] = state.values[key];
+      }
+    }
+    if (Object.keys(changed).length > 0) {
+      payload.params = changed;
+    }
+    const result = await api('export-3mf', payload);
+    if (state.design !== designName) return;
+    if (!result || typeof result.data_base64 !== 'string' || !result.data_base64) {
+      throw makeError({
+        error: 'invalid_response',
+        message: 'The 3MF export did not return any data.'
+      });
+    }
+    const bytes = decodeBase64Bytes(result.data_base64);
+    const blob = new Blob([bytes.buffer], { type: 'model/3mf' });
+    const url = URL.createObjectURL(blob);
+    const filename =
+      typeof result.filename === 'string' && result.filename
+        ? result.filename
+        : `${designName}.3mf`;
+    triggerDownload(url, filename);
+    window.setTimeout(() => {
+      try {
+        URL.revokeObjectURL(url);
+      } catch (_err) {
+        // Revocation is best-effort.
+      }
+    }, 1000);
+  } catch (err) {
+    if (state.design === designName) showBanner(friendlyError(err));
+  } finally {
+    state.exporting3mf = false;
+    updateActionButtons();
+    hideLoading();
+  }
 }
 
 async function handleSlicePrint() {
@@ -2490,6 +2718,7 @@ async function previewVersion(version) {
   const designName = state.design;
   const versionId = version.id;
   const label = version.label || `v${versionId}`;
+  renderCoalescer.cancel();
   state.busy = true;
   updateActionButtons();
   showLoading(`Loading ${label}…`);
@@ -2510,8 +2739,10 @@ async function previewVersion(version) {
     rebuildParamPanel();
     setDesignLabel();
     if (result.stl_base64) {
-      loadModelGeometryFromBase64(result.stl_base64, { autoFrame: false });
-      rememberStl(result.stl_base64, `${designName}-${versionId}.stl`);
+      applyModelPayload(result, {
+        autoFrame: false,
+        filename: `${designName}-${versionId}.stl`
+      });
     }
     updateMetrics(result.metrics || result);
     setSourceStatus(`Previewing ${label} (read-only)`);
@@ -2543,6 +2774,7 @@ function backToCurrent() {
 
 async function restorePreviewedVersion() {
   if (!state.design || !state.previewingVersion || state.busy) return;
+  renderCoalescer.cancel();
   const designName = state.design;
   const versionId = state.previewingVersion.id;
   state.busy = true;
@@ -2580,71 +2812,6 @@ async function restorePreviewedVersion() {
 
 // ── Pin notes and 3D markers ────────────────────────────────────────────────
 
-function clearPinMarkers() {
-  while (pinGroup.children.length > 0) {
-    pinGroup.remove(pinGroup.children[pinGroup.children.length - 1]);
-  }
-  if (pinSharedGeometry) {
-    pinSharedGeometry.dispose();
-    pinSharedGeometry = null;
-  }
-  pinMarkersContainer.textContent = '';
-  pinBadges = [];
-}
-
-function pinRadius() {
-  const sphere = modelGeometry && modelGeometry.boundingSphere;
-  const scale =
-    sphere && Number.isFinite(sphere.radius) && sphere.radius > 0 ? sphere.radius : 10;
-  return Math.max(scale * 0.03, 0.08);
-}
-
-function rebuildPinMarkers() {
-  clearPinMarkers();
-  if (!Array.isArray(state.notes) || state.notes.length === 0) return;
-  if (!modelMesh || !modelGroup.visible) return;
-  const validNotes = [];
-  state.notes.forEach((note, index) => {
-    if (!note || !Array.isArray(note.point) || note.point.length !== 3) return;
-    const values = note.point.map(value => Number(value));
-    if (!values.every(value => Number.isFinite(value))) return;
-    validNotes.push({ note, index, values });
-  });
-  if (validNotes.length === 0) return;
-  pinSharedGeometry = new THREE.SphereGeometry(pinRadius(), 16, 12);
-  validNotes.forEach(({ note, index, values }) => {
-    const world = modelPointToWorld(values);
-    const selected = Boolean(note.id && note.id === state.selectedNoteId);
-    const mesh = new THREE.Mesh(pinSharedGeometry, selected ? pinSelectedMaterial : pinMaterial);
-    mesh.position.copy(world);
-    mesh.userData.noteId = note.id || '';
-    mesh.scale.setScalar(selected ? 1.3 : 1);
-    pinGroup.add(mesh);
-    const badge = document.createElement('button');
-    badge.type = 'button';
-    badge.className = 'pin-badge';
-    badge.textContent = String(index + 1);
-    badge.title = typeof note.text === 'string' ? note.text : '';
-    badge.addEventListener('click', event => {
-      event.stopPropagation();
-      selectNote(note.id);
-    });
-    pinMarkersContainer.appendChild(badge);
-    pinBadges.push({ el: badge, noteId: note.id || '', world });
-  });
-}
-
-function syncPinSelection() {
-  for (const mesh of pinGroup.children) {
-    const selected = Boolean(mesh.userData.noteId && mesh.userData.noteId === state.selectedNoteId);
-    mesh.material = selected ? pinSelectedMaterial : pinMaterial;
-    mesh.scale.setScalar(selected ? 1.3 : 1);
-  }
-  for (const entry of pinBadges) {
-    entry.el.classList.toggle('selected', Boolean(entry.noteId) && entry.noteId === state.selectedNoteId);
-  }
-}
-
 function rebuildNotesList() {
   notesList.textContent = '';
   const notes = Array.isArray(state.notes) ? state.notes : [];
@@ -2661,6 +2828,7 @@ function rebuildNotesList() {
     const row = document.createElement('div');
     row.className = 'note-row';
     row.classList.toggle('selected', Boolean(note.id) && note.id === state.selectedNoteId);
+    row.classList.toggle('done', Boolean(note.done));
     row.dataset.noteId = note.id || '';
     const head = document.createElement('div');
     head.className = 'note-row-head';
@@ -2673,6 +2841,18 @@ function rebuildNotesList() {
     const point = Array.isArray(note.point) ? note.point : [];
     coords.textContent = `(${point.map(value => fmtNumber(Number(value), 1)).join(', ')})`;
     head.appendChild(coords);
+    const actions = document.createElement('div');
+    actions.className = 'note-row-actions';
+    const doneButton = document.createElement('button');
+    doneButton.type = 'button';
+    doneButton.className = 'note-row-done';
+    doneButton.title = note.done ? 'Reopen note' : 'Mark note done';
+    doneButton.textContent = note.done ? 'Reopen' : 'Done';
+    doneButton.addEventListener('click', event => {
+      event.stopPropagation();
+      toggleNoteDone(note);
+    });
+    actions.appendChild(doneButton);
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'note-row-delete';
@@ -2682,7 +2862,8 @@ function rebuildNotesList() {
       event.stopPropagation();
       deleteNote(note.id);
     });
-    head.appendChild(del);
+    actions.appendChild(del);
+    head.appendChild(actions);
     row.appendChild(head);
     const text = document.createElement('div');
     text.className = 'note-row-text';
@@ -2702,19 +2883,24 @@ function rebuildNotesList() {
 function selectNote(noteId) {
   const exists = (state.notes || []).some(note => note && note.id === noteId);
   state.selectedNoteId = exists ? noteId : null;
-  syncPinSelection();
+  scene.setPins(state.notes, state.selectedNoteId);
   rebuildNotesList();
 }
 
 function afterNotesChanged() {
-  rebuildPinMarkers();
+  scene.setPins(state.notes, state.selectedNoteId);
   rebuildNotesList();
-  syncPinSelection();
 }
 
 function openPinForm(modelPoint) {
   if (!state.design) return;
-  const rounded = modelPoint.toArray().map(value => Math.round(Number(value) * 1000) / 1000);
+  const values = Array.isArray(modelPoint)
+    ? modelPoint.map(Number)
+    : modelPoint && typeof modelPoint.toArray === 'function'
+      ? modelPoint.toArray().map(Number)
+      : [];
+  if (values.length < 3) return;
+  const rounded = values.slice(0, 3).map(value => Math.round(Number(value) * 1000) / 1000);
   if (!rounded.every(value => Number.isFinite(value))) return;
   state.pinFormPoint = rounded;
   pinFormCoords.textContent = `(${rounded.map(value => fmtNumber(value, 2)).join(', ')})`;
@@ -2754,6 +2940,7 @@ async function savePinForm() {
         text,
         author: 'user',
         created: new Date().toISOString(),
+        done: false,
         unsaved: true
       };
       list.push(note);
@@ -2814,15 +3001,35 @@ async function deleteNote(noteId) {
   }
 }
 
-function changedParamEntries() {
-  const entries = [];
-  for (const param of state.params) {
-    const name = param.name;
-    if (!valuesEqual(state.values[name], state.savedValues[name])) {
-      entries.push({ name, value: state.values[name], saved: state.savedValues[name] });
-    }
+async function toggleNoteDone(note) {
+  if (!note || typeof note !== 'object' || !state.design) return;
+  const designName = state.design;
+  const nextDone = !note.done;
+  if (state.readonly || note.unsaved) {
+    state.notes = (state.notes || []).map(item =>
+      item && item.id === note.id ? { ...item, done: nextDone } : item
+    );
+    afterNotesChanged();
+    return;
   }
-  return entries;
+  try {
+    const result = await api('note-patch', {
+      design: designName,
+      noteId: note.id,
+      done: nextDone
+    });
+    if (state.design !== designName) return;
+    if (result && Array.isArray(result.notes)) {
+      state.notes = result.notes;
+    } else {
+      state.notes = (state.notes || []).map(item =>
+        item && item.id === note.id ? { ...item, done: nextDone } : item
+      );
+    }
+    afterNotesChanged();
+  } catch (err) {
+    showBanner(friendlyError(err));
+  }
 }
 
 function getSelectedNote() {
@@ -2830,67 +3037,37 @@ function getSelectedNote() {
   return (state.notes || []).find(note => note && note.id === state.selectedNoteId) || null;
 }
 
-function formatAskValue(value) {
-  if (typeof value === 'string') return JSON.stringify(value);
-  if (value === undefined || value === null) return '—';
-  return String(value);
-}
-
-function formatStandaloneAskBlock(payload) {
-  const lines = ['[3D model tweak request]'];
-  const changed =
-    payload.params && Array.isArray(payload.params.changed) ? payload.params.changed : [];
-  let designLine = `design: ${payload.design || 'unknown'}`;
-  if (changed.length > 0) {
-    const parts = changed.map(
-      entry => `${entry.name}=${formatAskValue(entry.value)} (was ${formatAskValue(entry.saved)})`
-    );
-    designLine += ` · params: ${parts.join(', ')}`;
-  }
-  lines.push(designLine);
-  const notes =
-    payload.note && typeof payload.note === 'object'
-      ? [payload.note]
-      : Array.isArray(payload.notes)
-        ? payload.notes
-        : [];
-  for (const note of notes) {
-    if (!note || !Array.isArray(note.point) || note.point.length !== 3) continue;
-    const coords = note.point
-      .map(value => {
-        const number = Number(value);
-        return Number.isFinite(number) ? number.toFixed(1) : '0.0';
-      })
-      .join(', ');
-    const text =
-      typeof note.text === 'string'
-        ? note.text.replace(/\s+/g, ' ').replace(/"/g, '\\"')
-        : '';
-    lines.push(`note at point (${coords}): "${text}"`);
-  }
-  return lines.join('\n');
-}
-
 async function handleAskHermes() {
   if (!state.design) return;
-  const payload = {
-    source: '3d-studio-viewer',
-    type: 'ask',
+  const changed = changedParamEntries();
+  const selectedNoteIds = state.selectedNoteId ? [state.selectedNoteId] : [];
+  const block = formatAskHermesBlock({
     design: state.design,
-    readonly: state.readonly,
-    params: {
-      changed: changedParamEntries(),
-      current: cloneValues(state.values),
-      saved: cloneValues(state.savedValues)
-    },
-    note: getSelectedNote(),
-    notes: Array.isArray(state.notes) ? state.notes : []
-  };
+    changed,
+    notes: Array.isArray(state.notes) ? state.notes : [],
+    selectedNoteIds
+  });
   if (EMBEDDED) {
-    window.parent.postMessage(payload, '*');
+    window.parent.postMessage(
+      {
+        source: '3d-studio-viewer',
+        type: 'ask',
+        design: state.design,
+        block,
+        readonly: state.readonly,
+        params: {
+          changed,
+          current: cloneValues(state.values),
+          saved: cloneValues(state.savedValues)
+        },
+        note: getSelectedNote(),
+        notes: Array.isArray(state.notes) ? state.notes : [],
+        selectedNoteIds
+      },
+      '*'
+    );
     return;
   }
-  const block = formatStandaloneAskBlock(payload);
   let copied = false;
   try {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
@@ -2904,68 +3081,195 @@ async function handleAskHermes() {
   askReadout.classList.add('visible');
 }
 
-// ── Render, save, source actions ────────────────────────────────────────────
+// ── Measurement and section plane ───────────────────────────────────────────
 
-async function runPreview(params, designName, generation) {
-  renderInFlight = true;
-  showLoading('Rendering…');
-  emitStatus('rendering', { design: designName });
-  let ok = false;
-  try {
-    const result = await api('apply', { design: designName, params });
-    if (generation !== renderGeneration || state.design !== designName) return;
-    loadModelGeometryFromBase64(result.stl_base64, { autoFrame: false });
-    rememberStl(result.stl_base64, `${designName}.stl`);
-    updateMetrics(result.metrics || result);
-    state.hasPreviewOverride = state.params.some(
-      param => param.name in params && !valuesEqual(params[param.name], state.savedValues[param.name])
-    );
-    hideBanner();
-    ok = true;
-    emitStatus('ready', {
-      design: designName,
-      readonly: state.readonly,
-      metrics: result.metrics || null
-    });
-  } catch (err) {
-    if (generation !== renderGeneration || state.design !== designName) return;
-    const message = friendlyError(err);
-    showBanner(message);
-    emitStatus('error', { design: designName, message });
-  } finally {
-    renderInFlight = false;
-    if (generation === renderGeneration) hideLoading();
-  }
-  return ok;
+function clearMeasurement() {
+  state.measurePoints = [];
+  state.measureScreen = null;
+  scene.setMeasurement(null);
+  measureOverlay.classList.remove('visible');
+  measureOverlayText.textContent = '';
 }
 
-async function requestPreview(params) {
-  if (!state.design || isVersionPreviewing()) return;
-  if (autoApplyTimer) {
-    window.clearTimeout(autoApplyTimer);
-    autoApplyTimer = 0;
+function handleMeasureClick(modelPoint) {
+  const point = Array.isArray(modelPoint)
+    ? modelPoint.slice(0, 3).map(Number)
+    : [Number(modelPoint?.[0]) || 0, Number(modelPoint?.[1]) || 0, Number(modelPoint?.[2]) || 0];
+  if (!point.every(Number.isFinite)) return;
+  if (state.measurePoints.length >= 2) {
+    state.measurePoints = [];
   }
-  if (renderInFlight) {
-    queuedPreviewParams = cloneValues(params);
-    emitStatus('queued', { design: state.design });
+  state.measurePoints.push(point);
+  if (state.measurePoints.length === 1) {
+    scene.setMeasurement({ points: [point] });
+    measureOverlayText.textContent = `Point A (${fmtNumber(point[0], 1)}, ${fmtNumber(point[1], 1)}, ${fmtNumber(point[2], 1)}) — pick point B`;
+    measureOverlay.classList.add('visible');
     return;
   }
-  const designName = state.design;
-  const generation = renderGeneration;
-  let current = cloneValues(params);
-  while (current) {
-    if (generation !== renderGeneration || state.design !== designName) {
-      queuedPreviewParams = null;
-      return;
-    }
-    await runPreview(current, designName, generation);
-    if (generation !== renderGeneration || state.design !== designName) {
-      queuedPreviewParams = null;
-      return;
-    }
-    current = queuedPreviewParams;
-    queuedPreviewParams = null;
+  const measurement = computeMeasurement(state.measurePoints[0], state.measurePoints[1]);
+  const result = scene.setMeasurement(measurement);
+  state.measureScreen = result && result.screen ? result.screen : null;
+  measureOverlayText.textContent = measurement.label;
+  measureOverlay.classList.add('visible');
+}
+
+function updatePickingMode() {
+  scene.setPickingMode(
+    state.pinMode ? 'pin' : state.measureMode ? 'measure' : 'orbit'
+  );
+}
+
+function setPinMode(active) {
+  state.pinMode = Boolean(active);
+  if (state.pinMode && state.measureMode) {
+    setMeasureMode(false);
   }
+  btnPin.classList.toggle('active', state.pinMode);
+  updatePickingMode();
+}
+
+function setMeasureMode(active) {
+  state.measureMode = Boolean(active);
+  if (state.measureMode && state.pinMode) {
+    state.pinMode = false;
+    btnPin.classList.remove('active');
+  }
+  btnMeasure.classList.toggle('active', state.measureMode);
+  if (!state.measureMode) clearMeasurement();
+  updatePickingMode();
+}
+
+function syncSectionUi() {
+  sectionOverlay.classList.toggle('visible', Boolean(state.sectionMode));
+  btnSection.classList.toggle('active', Boolean(state.sectionMode));
+  sectionSlider.value = String(state.sectionSlider);
+  btnSectionFlip.classList.toggle('active', Boolean(state.sectionFlipped));
+  for (const button of sectionAxisButtons) {
+    button.classList.toggle('active', button.dataset.sectionAxis === state.sectionAxis);
+  }
+}
+
+function updateSectionFromState() {
+  if (!state.sectionMode) {
+    scene.setSectionPlane({ active: false });
+    return;
+  }
+  syncSectionUi();
+  const bbox = state.metrics && state.metrics.bbox ? state.metrics.bbox : scene.getBoundingBox();
+  const axis = state.sectionAxis;
+  if (
+    !bbox ||
+    !Array.isArray(bbox.min) ||
+    !Array.isArray(bbox.max) ||
+    bbox.min.length < 3 ||
+    bbox.max.length < 3
+  ) {
+    scene.setSectionPlane({ active: false });
+    sectionReadout.textContent = `${axis.toUpperCase()} = —`;
+    return;
+  }
+  const bounds = sectionPlaneBounds(bbox, axis);
+  const sliderFraction = Math.max(0, Math.min(1000, Number(state.sectionSlider) || 0)) / 1000;
+  const position = bounds.min + sliderFraction * bounds.span;
+  scene.setSectionPlane({
+    active: true,
+    axis,
+    positionMm: position,
+    flipped: state.sectionFlipped,
+    bbox
+  });
+  sectionReadout.textContent = `${axis.toUpperCase()} = ${fmtNumber(position, 1)} mm`;
+}
+
+function setSectionMode(active) {
+  state.sectionMode = Boolean(active);
+  if (!state.sectionMode) {
+    scene.setSectionPlane({ active: false });
+    sectionOverlay.classList.remove('visible');
+    btnSection.classList.remove('active');
+    return;
+  }
+  syncSectionUi();
+  updateSectionFromState();
+}
+
+// ── Render, save, source actions ────────────────────────────────────────────
+
+function applyModelPayload(data, options = {}) {
+  if (!data || typeof data !== 'object') return null;
+  const bbox = data.metrics && data.metrics.bbox ? data.metrics.bbox : data.bbox || null;
+  let loaded = null;
+  if (typeof data.stl_base64 === 'string' && data.stl_base64) {
+    loaded = scene.loadModel({
+      stlBase64: data.stl_base64,
+      previewParts: Array.isArray(data.preview_parts) ? data.preview_parts : null,
+      monochrome: typeof data.monochrome === 'boolean' ? data.monochrome : state.monochrome,
+      bbox,
+      autoFrame: Boolean(options.autoFrame)
+    });
+    rememberStl(
+      data.stl_base64,
+      options.filename || `${state.design || 'model'}.stl`
+    );
+  } else {
+    scene.showDemoCube();
+    rememberStl(null, null);
+  }
+  if (Array.isArray(data.palette)) {
+    state.palette = data.palette;
+  } else if (Array.isArray(data.preview_parts)) {
+    state.palette = data.preview_parts.map(part => ({
+      name: part.name,
+      color: part.color,
+      filament: part.filament,
+      triangles: part.triangles,
+      area: part.area
+    }));
+  }
+  if (typeof data.monochrome === 'boolean') {
+    state.monochrome = data.monochrome;
+  }
+  if (Object.prototype.hasOwnProperty.call(data, 'plates')) {
+    state.plates = data.plates && typeof data.plates === 'object' ? data.plates : null;
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(data, 'warnings') ||
+    Object.prototype.hasOwnProperty.call(data, 'echo')
+  ) {
+    applyDiagnostics(data.warnings, data.echo);
+  }
+  renderHudMeta();
+  return loaded;
+}
+
+function applyPreviewResult(result, payload) {
+  if (!result || !payload || state.design !== payload.design) return;
+  try {
+    if (typeof result.stl_base64 === 'string' && result.stl_base64) {
+      applyModelPayload(result, {
+        autoFrame: false,
+        filename: `${payload.design}.stl`
+      });
+    }
+  } catch (err) {
+    const message = `Unable to parse model: ${err && err.message ? err.message : 'unknown error'}`;
+    showBanner(message);
+    emitStatus('error', { design: payload.design, message });
+    return;
+  }
+  state.hasPreviewOverride = state.params.some(
+    param =>
+      param &&
+      param.name in payload.params &&
+      !valuesEqual(payload.params[param.name], state.savedValues[param.name])
+  );
+  updateMetrics(result.metrics || result);
+  hideBanner();
+  emitStatus('ready', {
+    design: payload.design,
+    readonly: state.readonly,
+    metrics: result.metrics || null
+  });
 }
 
 function applySaveSuccess(result) {
@@ -2979,11 +3283,25 @@ function applySaveSuccess(result) {
     state.savedValues = cloneValues(state.values);
   }
   if (result.stl_base64) {
-    loadModelGeometryFromBase64(result.stl_base64, { autoFrame: false });
-    rememberStl(
-      result.stl_base64,
-      (result.model_meta && result.model_meta.filename) || `${state.design || 'model'}.stl`
-    );
+    applyModelPayload(result, {
+      autoFrame: false,
+      filename:
+        (result.model_meta && result.model_meta.filename) ||
+        `${state.design || 'model'}.stl`
+    });
+  } else {
+    if (Array.isArray(result.palette)) state.palette = result.palette;
+    if (typeof result.monochrome === 'boolean') state.monochrome = result.monochrome;
+    if (Object.prototype.hasOwnProperty.call(result, 'plates')) {
+      state.plates = result.plates && typeof result.plates === 'object' ? result.plates : null;
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(result, 'warnings') ||
+      Object.prototype.hasOwnProperty.call(result, 'echo')
+    ) {
+      applyDiagnostics(result.warnings, result.echo);
+    }
+    renderHudMeta();
   }
   state.hasPreviewOverride = false;
   if (Array.isArray(result.versions)) {
@@ -3015,6 +3333,7 @@ function adoptSavedScadOnError(scad, params) {
 
 async function saveDesign() {
   if (!state.design || state.readonly || state.busy) return;
+  renderCoalescer.cancel();
   state.busy = true;
   updateActionButtons();
   showLoading('Saving…');
@@ -3064,6 +3383,7 @@ async function saveDesign() {
 
 async function saveSource() {
   if (!state.design || state.readonly || state.busy) return;
+  renderCoalescer.cancel();
   const scad = sourceEditor.value;
   state.busy = true;
   updateActionButtons();
@@ -3132,6 +3452,126 @@ async function copyExampleFromViewer() {
   }
 }
 
+// ── Import workflow ─────────────────────────────────────────────────────────
+
+const MAX_IMPORT_BYTES = 25 * 1024 * 1024;
+const IMPORT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+function setImportError(message) {
+  importError.textContent = message || '';
+  importError.classList.toggle('visible', Boolean(message));
+}
+
+function formatBytes(size) {
+  const bytes = Number(size) || 0;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${bytes} B`;
+}
+
+function setCompact(compact) {
+  state.compact = Boolean(compact);
+  btnImport.classList.toggle('hidden', state.compact);
+  if (state.compact) closeImportDialog();
+}
+
+function openImportDialog(file) {
+  state.importingFile = file;
+  importFileSummary.textContent = `${file.name} · ${formatBytes(file.size)}`;
+  importNameInput.value = suggestImportDesignName(file.name);
+  setImportError('');
+  importOverlay.classList.add('visible');
+  updateImportControls();
+  window.setTimeout(() => {
+    importNameInput.focus();
+    importNameInput.select();
+  }, 0);
+}
+
+function closeImportDialog() {
+  state.importingFile = null;
+  importOverlay.classList.remove('visible');
+  importNameInput.value = '';
+  setImportError('');
+  importFileInput.value = '';
+  updateImportControls();
+}
+
+function handleImportFile(file) {
+  if (!file) return;
+  const lower = String(file.name || '').toLowerCase();
+  const extOk = lower.endsWith('.stl') || lower.endsWith('.3mf');
+  if (!extOk) {
+    showBanner('Unsupported file type — choose a .stl or .3mf file.');
+    importFileInput.value = '';
+    return;
+  }
+  if (Number(file.size) > MAX_IMPORT_BYTES) {
+    showBanner('File is too large — imports are limited to 25 MB.');
+    importFileInput.value = '';
+    return;
+  }
+  openImportDialog(file);
+}
+
+function bytesToBase64(bytes) {
+  const chunkSize = 32 * 1024;
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += chunkSize) {
+    const chunk = bytes.subarray(index, index + chunkSize);
+    binary += String.fromCharCode.apply(null, chunk);
+  }
+  return btoa(binary);
+}
+
+async function submitImport() {
+  if (state.importing) return;
+  const file = state.importingFile;
+  if (!file) return;
+  const name = importNameInput.value.trim();
+  if (!IMPORT_NAME_RE.test(name)) {
+    setImportError(
+      'Name must start with a letter or number and use only letters, numbers, dot, underscore, or hyphen (max 64 characters).'
+    );
+    importNameInput.focus();
+    return;
+  }
+  state.importing = true;
+  setImportError('');
+  updateImportControls();
+  updateActionButtons();
+  try {
+    const buffer = await file.arrayBuffer();
+    const base64 = bytesToBase64(new Uint8Array(buffer));
+    const result = await api('design-import', {
+      name,
+      filename: file.name,
+      data_base64: base64
+    });
+    const importedName =
+      result && typeof result.name === 'string' && result.name
+        ? result.name
+        : result && typeof result.design === 'string' && result.design
+          ? result.design
+          : name;
+    closeImportDialog();
+    await loadDesign(importedName, { autoFrame: true });
+  } catch (err) {
+    const code = err && typeof err.code === 'string' ? err.code : '';
+    if (code === 'design_exists') {
+      setImportError(`A design named "${name}" already exists — choose another name.`);
+    } else if (code === 'model_too_large') {
+      setImportError('The mesh is too large to import (limit 25 MB).');
+    } else {
+      setImportError(friendlyError(err));
+    }
+  } finally {
+    state.importing = false;
+    updateImportControls();
+    updateActionButtons();
+  }
+}
+
 // ── Design loading ──────────────────────────────────────────────────────────
 
 async function loadDesign(name, { autoFrame = true } = {}) {
@@ -3150,17 +3590,20 @@ async function loadDesign(name, { autoFrame = true } = {}) {
   if (switching) {
     state.notes = [];
     state.selectedNoteId = null;
+    state.palette = [];
+    state.monochrome = true;
+    state.plates = null;
+    state.presets = {};
+    state.diagnostics = formatDiagnostics([], []);
+    state.hasPreviewOverride = false;
     afterNotesChanged();
     clearMeasurement();
     rememberStl(null, null);
+    renderPresets();
+    renderDiagnostics();
   }
-  renderGeneration += 1;
-  queuedPreviewParams = null;
+  renderCoalescer.cancel();
   state.hasPreviewOverride = false;
-  if (autoApplyTimer) {
-    window.clearTimeout(autoApplyTimer);
-    autoApplyTimer = 0;
-  }
   setDesignLabel();
   showLoading('Loading…');
   showBanner('');
@@ -3173,12 +3616,14 @@ async function loadDesign(name, { autoFrame = true } = {}) {
     api('design-source', { name }),
     api('model', { name, autoRender: true }),
     api('notes-list', { name }),
-    api('versions-list', { name })
+    api('versions-list', { name }),
+    api('presets-list', { design: name })
   ]);
   const sourceResult = results[0];
   const modelResult = results[1];
   const notesResult = results[2];
   const versionsResult = results[3];
+  const presetsResult = results[4];
 
   if (state.design !== name) return;
 
@@ -3205,10 +3650,10 @@ async function loadDesign(name, { autoFrame = true } = {}) {
     setDesignLabel();
     updateActionButtons();
     try {
-      loadModelGeometryFromBase64(data.stl_base64, {
-        autoFrame: autoFrame || switching
+      applyModelPayload(data, {
+        autoFrame: autoFrame || switching,
+        filename: data.filename || `${name}.stl`
       });
-      rememberStl(data.stl_base64, data.filename || `${name}.stl`);
       updateMetrics(data.metrics || data);
       hideBanner();
       emitStatus('ready', {
@@ -3286,6 +3731,18 @@ async function loadDesign(name, { autoFrame = true } = {}) {
   }
   afterNotesChanged();
 
+  if (presetsResult.status === 'fulfilled') {
+    const payload =
+      presetsResult.value && typeof presetsResult.value === 'object'
+        ? presetsResult.value
+        : {};
+    state.presets =
+      payload.presets && typeof payload.presets === 'object' ? payload.presets : {};
+  } else {
+    state.presets = {};
+  }
+  renderPresets();
+
   if (versionsResult.status === 'fulfilled') {
     const payload =
       versionsResult.value && typeof versionsResult.value === 'object'
@@ -3334,6 +3791,10 @@ function handleHostMessage(data) {
     }
     return;
   }
+  if (data.type === 'layout-mode') {
+    setLayoutMode(data.mode === 'above' ? 'above' : 'side', { persist: false });
+    return;
+  }
   if (data.type === 'theme') {
     applyThemeVars(data.vars);
     const mode = data.mode === 'light' ? 'light' : 'dark';
@@ -3346,6 +3807,7 @@ function handleHostMessage(data) {
     if (typeof data.defaultPrinter === 'string') {
       applyHostDefaultPrinter(data.defaultPrinter);
     }
+    if (typeof data.compact === 'boolean') setCompact(data.compact);
     if (data.design) {
       if (data.compact === true) setParamPanelOpen(false);
       loadDesign(data.design, { autoFrame: true });
@@ -3358,9 +3820,16 @@ function handleHostMessage(data) {
       state.versions = [];
       state.currentVersion = null;
       state.previewingVersion = null;
+      state.palette = [];
+      state.monochrome = true;
+      state.plates = null;
+      state.presets = {};
+      state.diagnostics = formatDiagnostics([], []);
       rememberStl(null, null);
       hideVersionBanner();
       rebuildHistoryPanel();
+      renderPresets();
+      renderDiagnostics();
       afterNotesChanged();
       setDesignLabel();
       updateActionButtons();
@@ -3376,7 +3845,7 @@ function handleHostMessage(data) {
   }
 }
 
-window.addEventListener('message', (event) => {
+window.addEventListener('message', event => {
   if (!EMBEDDED || event.source !== window.parent) return;
   const data = event.data;
   if (!data || typeof data !== 'object') return;
@@ -3387,87 +3856,43 @@ window.addEventListener('message', (event) => {
 const resizeObserver = new ResizeObserver(() => resize());
 resizeObserver.observe(viewport);
 
-function updatePinBadgePositions() {
-  if (pinBadges.length === 0) return;
-  const visiblePane = !sourcePane.classList.contains('visible');
-  if (!visiblePane) {
-    for (const entry of pinBadges) entry.el.classList.add('hidden');
+// ── Event wiring ────────────────────────────────────────────────────────────
+
+importNameInput.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeImportDialog();
     return;
   }
-  const width = Math.max(1, viewport.clientWidth);
-  const height = Math.max(1, viewport.clientHeight);
-  camera.getWorldDirection(pinCamDir);
-  for (const entry of pinBadges) {
-    pinTempVec.copy(entry.world).sub(camera.position);
-    const inFront = pinTempVec.dot(pinCamDir) > 0;
-    pinTempVec.copy(entry.world).project(camera);
-    const visible =
-      inFront &&
-      pinTempVec.z >= -1 &&
-      pinTempVec.z <= 1 &&
-      Math.abs(pinTempVec.x) <= 1.05 &&
-      Math.abs(pinTempVec.y) <= 1.05;
-    if (!visible) {
-      entry.el.classList.add('hidden');
-      continue;
-    }
-    entry.el.classList.remove('hidden');
-    entry.el.style.left = `${(pinTempVec.x * 0.5 + 0.5) * width}px`;
-    entry.el.style.top = `${(-pinTempVec.y * 0.5 + 0.5) * height}px`;
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    submitImport();
   }
-}
-
-const clock = new THREE.Clock();
-function animate() {
-  const delta = Math.min(clock.getDelta(), 0.05);
-  if (demoGroup.visible) {
-    demoGroup.rotation.z += delta * 0.55;
-    demoGroup.rotation.y += delta * 0.25;
-  }
-  controls.update();
-  renderer.render(scene, camera);
-  updatePinBadgePositions();
-  requestAnimationFrame(animate);
-}
-
-renderer.domElement.addEventListener('pointerdown', event => {
-  if (event.button !== 0) {
-    pointerDownInfo = null;
-    return;
-  }
-  pointerDownInfo = {
-    x: event.clientX,
-    y: event.clientY,
-    shiftKey: Boolean(event.shiftKey)
-  };
 });
 
-renderer.domElement.addEventListener('pointerup', event => {
-  if (!pointerDownInfo || event.button !== 0) {
-    pointerDownInfo = null;
-    return;
-  }
-  const wasShift = pointerDownInfo.shiftKey || Boolean(event.shiftKey);
-  const distance = Math.hypot(event.clientX - pointerDownInfo.x, event.clientY - pointerDownInfo.y);
-  pointerDownInfo = null;
-  if (distance > 5) return;
-  if (!state.pinMode && !wasShift && !state.measureMode) return;
-  if (!state.design || !modelMesh || !modelGroup.visible) return;
-  const rect = renderer.domElement.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return;
-  pointerNdc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-  pointerNdc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-  raycaster.setFromCamera(pointerNdc, camera);
-  const hits = raycaster.intersectObject(modelMesh, false);
-  if (hits.length === 0) return;
-  const modelPoint = worldPointToModel(hits[0].point);
-  if (wasShift || state.pinMode) {
-    openPinForm(modelPoint);
-    return;
-  }
-  if (state.measureMode) {
-    handleMeasureClick(modelPoint);
-  }
+btnImport.addEventListener('click', () => {
+  if (!state.importing) importFileInput.click();
+});
+importFileInput.addEventListener('change', () => {
+  const file = importFileInput.files && importFileInput.files[0];
+  handleImportFile(file);
+});
+btnImportCancel.addEventListener('click', () => closeImportDialog());
+btnImportSubmit.addEventListener('click', () => submitImport());
+
+btnLayout.addEventListener('click', () => {
+  setLayoutMode(state.layoutMode === 'above' ? 'side' : 'above', { persist: true });
+});
+
+presetsToggle.addEventListener('click', () => {
+  state.presetsOpen = !state.presetsOpen;
+  renderPresets();
+});
+presetNameInput.addEventListener('input', () => updatePresetControls());
+btnPresetSave.addEventListener('click', () => savePreset());
+diagnosticsToggle.addEventListener('click', () => {
+  state.diagnosticsOpen = !state.diagnosticsOpen;
+  renderDiagnostics();
 });
 
 btnPin.addEventListener('click', () => setPinMode(!state.pinMode));
@@ -3504,6 +3929,10 @@ for (const button of viewPresetButtons) {
 btnExportStl.addEventListener('click', () => {
   downloadCurrentStl();
   closePopovers();
+});
+btnExport3mf.addEventListener('click', () => {
+  closePopovers();
+  export3mf();
 });
 btnExportPng.addEventListener('click', () => {
   snapshotPng();
@@ -3603,6 +4032,7 @@ window.addEventListener('keydown', event => {
   if (key === 'Escape') {
     closePopovers();
     closePinForm();
+    if (importOverlay.classList.contains('visible')) closeImportDialog();
     if (state.measureMode || state.measurePoints.length > 0) {
       setMeasureMode(false);
     }
@@ -3612,9 +4042,17 @@ window.addEventListener('keydown', event => {
   }
 });
 
-renderer.domElement.addEventListener('dblclick', () => fitView());
-btnMaterial.addEventListener('click', () => setMaterialMode(!useNormalMaterial));
-btnEdges.addEventListener('click', () => setEdgesVisible(!edgesVisible));
+btnMaterial.addEventListener('click', () => {
+  state.useNormalMaterial = !state.useNormalMaterial;
+  scene.setMaterialMode(state.useNormalMaterial ? 'normal' : 'standard');
+  btnMaterial.textContent = state.useNormalMaterial ? 'Material: Normal' : 'Material: Standard';
+  btnMaterial.classList.toggle('active', state.useNormalMaterial);
+});
+btnEdges.addEventListener('click', () => {
+  state.edgesVisible = !state.edgesVisible;
+  scene.setEdgesVisible(state.edgesVisible);
+  btnEdges.classList.toggle('active', state.edgesVisible);
+});
 tabModel.addEventListener('click', () => setTab('model'));
 tabSource.addEventListener('click', () => setTab('source'));
 btnParamsToggle.addEventListener('click', () => setParamPanelOpen(!state.paramPanelOpen));
@@ -3634,9 +4072,15 @@ sourceEditor.addEventListener('input', () => {
 });
 
 refreshThemeColors();
-resize();
-animate();
+scene.setMaterialMode('standard');
+scene.setEdgesVisible(true);
+setLayoutMode('side', { persist: false });
 rebuildParamPanel();
+renderPresets();
+renderDiagnostics();
+updateActionButtons();
+refreshBedAndFit();
+resize();
 
 async function boot() {
   if (EMBEDDED) {
@@ -3644,7 +4088,16 @@ async function boot() {
     return;
   }
   const params = new URLSearchParams(window.location.search);
-  if (params.get('compact') === '1') setParamPanelOpen(false);
+  if (params.get('compact') === '1') {
+    setCompact(true);
+    setParamPanelOpen(false);
+  }
+  try {
+    const storedLayout = window.localStorage.getItem('3d-studio:layout-mode');
+    setLayoutMode(storedLayout === 'above' ? 'above' : 'side', { persist: false });
+  } catch (_err) {
+    setLayoutMode('side', { persist: false });
+  }
   let design = params.get('design');
   let defaultPrinterFromHost = '';
   try {

@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "3d-studio",
-  "version": "0.1.0",
-  "description": "Community 3D modeling & printing studio for Hermes: interactive Desktop 3D CAD viewer (parametric OpenSCAD sliders, Build Plate fit check, 2-point caliper, Section Plane, Pin notes, Version History, Slice & Print handoff), openscad-mcp-v2, LAN-only Bambu Lab printer MCP (bambu-printer-mcp), and idea-to-print workflow skill. Unofficial hobby plugin — not affiliated with Bambu Lab.",
+  "version": "0.2.0",
+  "description": "Community 3D modeling & printing studio for Hermes: interactive Desktop 3D CAD viewer (multi-color 3MF preview & Bambu .3mf export, native Customizer sliders & color pickers, Parameter Presets, Build Plate fit check, 2-point caliper, Section Plane, Pin notes with done/reopen, Version History, Import STL/3MF, cross-OS Bambu .3mf settler CLI), openscad-mcp-v2, LAN-only Bambu Lab printer MCP (bambu-printer-mcp), and idea-to-print workflow skill. Unofficial hobby plugin — not affiliated with Bambu Lab.",
   "author": {
     "name": "Fares Lassoued"
   },

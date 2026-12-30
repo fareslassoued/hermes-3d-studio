@@ -263,3 +263,146 @@ def test_parse_and_rewrite_after_include_and_use(parser):
     assert changed == ["width", "height"]
     assert "include <defs.scad>\nwidth = 20;" in rewritten
     assert "use <helpers/bevel.scad>\nheight = 14;" in rewritten
+
+
+# ── v0.2 color parameters, native param merge, and presets ─────────────────
+
+
+def test_color_type_detection_and_explicit_color_call(parser):
+    source = """\
+hex_default = "#FF8800";
+named_color = "red"; // color
+plain = "not a color"; // description
+// color([1, 0, 0]) inside comment
+label = "color(1,2,3)";
+model_color = "#C0C0C0"; // color
+color(model_color) cube(5);
+"""
+    params = by_name(parser.parse_parameters(source))
+    assert params["hex_default"]["type"] == "color"
+    assert params["named_color"]["type"] == "color"
+    assert params["plain"]["type"] == "string"
+    assert params["label"]["type"] == "string"
+    assert params["model_color"]["type"] == "color"
+    assert parser.source_has_explicit_color(source) is True
+    assert parser.source_has_explicit_color('x = "color(1)"; // color(2)\n') is False
+    assert parser.source_has_explicit_color("color ( model_color ) cube(1);\n") is True
+
+
+def test_merge_customizer_params_preserves_parser_hints(parser):
+    source = """\
+width = 20; // @param min=5 max=100 step=1 unit=mm
+mode = "clean"; // [clean, recessed]
+unused = 1;
+"""
+    native = {
+        "parameters": [
+            {
+                "name": "width",
+                "type": "number",
+                "initial": 20,
+                "min": 1,
+                "max": 50,
+                "step": 2,
+                "caption": "Width caption",
+                "group": "Dimensions",
+            },
+            {
+                "name": "mode",
+                "type": "string",
+                "options": [
+                    {"name": "Clean", "value": "clean"},
+                    {"name": "Recessed", "value": "recessed"},
+                ],
+                "group": "Style",
+            },
+            {
+                "name": "color_a",
+                "type": "color",
+                "initial": "#112233",
+                "description": "Accent color",
+                "group": "Colors",
+            },
+            {
+                "name": "axes",
+                "type": "vector",
+                "initial": [1, 2, 3],
+                "group": "Geometry",
+            },
+        ]
+    }
+    assert parser.merge_customizer_params(None, source) == parser.parse_parameters(source)
+    merged = {p["name"]: p for p in parser.merge_customizer_params(native, source)}
+    width = merged["width"]
+    assert width["min"] == 5 and width["max"] == 100 and width["step"] == 1
+    assert width["unit"] == "mm"
+    assert width["comment"] == "Width caption"
+    assert width["section"] == "Dimensions"
+    assert merged["mode"]["options"] == ["clean", "recessed"]
+    assert merged["mode"]["section"] == "Style"
+    assert merged["unused"]["value"] == 1
+    assert merged["color_a"]["type"] == "color"
+    assert merged["color_a"]["comment"] == "Accent color"
+    assert "axes" not in merged
+
+
+def test_merge_enriches_native_options_and_offsets(parser):
+    source = 'style = "a";\n'
+    native = {
+        "parameters": [
+            {
+                "name": "style",
+                "type": "string",
+                "initial": "a",
+                "options": [{"name": "Alpha", "value": "a"}, {"name": "Beta", "value": "b"}],
+                "group": "Presentation",
+            }
+        ]
+    }
+    merged = parser.merge_customizer_params(native, source)
+    assert len(merged) == 1
+    item = merged[0]
+    assert item["options"] == [
+        {"name": "Alpha", "value": "a"},
+        {"name": "Beta", "value": "b"},
+    ]
+    assert item["section"] == "Presentation"
+    assert source[item["value_start"] : item["value_end"]] == '"a"'
+
+
+def test_preset_validation_and_atomic_crud(parser, tmp_path):
+    for good in ("Default", "My Preset", "v1-fast", "preset_2"):
+        assert parser.validate_preset_name(good) == good
+    for bad in ("", "   ", "../evil", "a/b", "a\\b", "a\x00b", 5, None, "x" * 129):
+        with pytest.raises(ValueError):
+            parser.validate_preset_name(bad)
+
+    path = tmp_path / "design.json"
+    assert parser.read_parameter_sets(path) == {}
+    assert parser.save_parameter_set(path, "Draft", {"width": 20, "flag": True}) == {
+        "Draft": {"width": 20, "flag": True}
+    }
+    import json
+
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert doc["fileFormatVersion"] == "1"
+    assert doc["parameterSets"]["Draft"] == {"width": 20, "flag": True}
+
+    # Unrelated top-level keys survive updates and deletes.
+    doc["extraKey"] = {"keep": True}
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    sets = parser.save_parameter_set(path, "Second", {"label": "clean"})
+    assert set(sets) == {"Draft", "Second"}
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert doc["extraKey"] == {"keep": True}
+    assert doc["fileFormatVersion"] == "1"
+
+    remaining = parser.delete_parameter_set(path, "Draft")
+    assert remaining == {"Second": {"label": "clean"}}
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert doc["extraKey"] == {"keep": True}
+    assert "Draft" not in doc["parameterSets"]
+    with pytest.raises(KeyError):
+        parser.delete_parameter_set(path, "Draft")
+    with pytest.raises(ValueError):
+        parser.save_parameter_set(path, "Bad", {"bad": float("nan")})
