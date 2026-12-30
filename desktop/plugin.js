@@ -788,7 +788,7 @@ function ViewerBridge({
     pollInFlightRef.current = true
     try {
       const signature = await readMetaSignature(name)
-      if (designRef.current !== name) return
+      if (designRef.current !== name || ownMutationCountRef.current > 0) return
       if (baselineRef.current === null) {
         baselineRef.current = signature
         return
@@ -822,7 +822,7 @@ function ViewerBridge({
     if (!frameWindow || event.source !== frameWindow) return
     const data = event.data
     if (!data || typeof data !== 'object') return
-    if (data.source !== '3d-studio-viewer' && data.source !== 'bambu-viewer') return
+    if (data.source !== '3d-studio-viewer') return
 
     if (data.type === 'ready') {
       readyRef.current = true

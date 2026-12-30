@@ -25,6 +25,37 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 DEFAULT_3MF_COLOR = "#F9D72C"
 DEFAULT_STL_COLOR = "#C0C0C0"
+MAX_ZIP_ENTRY_BYTES = 128 * 1024 * 1024
+MAX_ZIP_TOTAL_BYTES = 256 * 1024 * 1024
+_ZIP_CHUNK_BYTES = 64 * 1024
+
+
+def _read_zip_member(
+    archive: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    total_state: List[int],
+) -> bytes:
+    """Read a ZIP member with strict streaming entry and total size caps."""
+    if info.file_size > MAX_ZIP_ENTRY_BYTES:
+        raise ValueError("3MF archive exceeds maximum decompressed size.")
+    chunks: List[bytes] = []
+    entry_read = 0
+    try:
+        with archive.open(info, "r") as handle:
+            while True:
+                chunk = handle.read(_ZIP_CHUNK_BYTES)
+                if not chunk:
+                    break
+                entry_read += len(chunk)
+                total_state[0] += len(chunk)
+                if entry_read > MAX_ZIP_ENTRY_BYTES or total_state[0] > MAX_ZIP_TOTAL_BYTES:
+                    raise ValueError("3MF archive exceeds maximum decompressed size.")
+                chunks.append(chunk)
+    except ValueError:
+        raise
+    except (KeyError, zipfile.BadZipFile, OSError):
+        raise ValueError("invalid_3mf")
+    return b"".join(chunks)
 
 _NUM = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
 _VERTEX_RE = re.compile(
@@ -294,7 +325,6 @@ def _parse_model_xml(path: str, data: bytes) -> _ModelFile:
             resources_elem = child
         elif local == "build":
             build_elem = child
-    resource_color_maps: Dict[str, List[Optional[str]]] = {}
     if resources_elem is not None:
         for res in list(resources_elem):
             local = _local(res.tag)
@@ -306,7 +336,6 @@ def _parse_model_xml(path: str, data: bytes) -> _ModelFile:
                         continue
                     colors.append(_normalize_hex(_local_attr(base, "displaycolor")))
                 model.colors[rid] = colors
-                resource_color_maps[rid] = colors
             elif local == "colorgroup" and rid is not None:
                 colors = []
                 for color_elem in list(res):
@@ -314,7 +343,6 @@ def _parse_model_xml(path: str, data: bytes) -> _ModelFile:
                         continue
                     colors.append(_normalize_hex(_local_attr(color_elem, "color")))
                 model.colors[rid] = colors
-                resource_color_maps[rid] = colors
             elif local == "object" and rid is not None:
                 obj: Dict[str, Any] = {
                     "id": rid,
@@ -421,12 +449,10 @@ def _read_3mf_models(data: bytes) -> Dict[str, _ModelFile]:
             raise ValueError("invalid_3mf")
         models: Dict[str, _ModelFile] = {}
         lower_map: Dict[str, str] = {}
+        total_state = [0]
         for actual in sorted(model_names):
             norm = _normalize_zip_path(actual)
-            try:
-                raw = archive.read(actual)
-            except (KeyError, zipfile.BadZipFile, OSError):
-                raise ValueError("invalid_3mf")
+            raw = _read_zip_member(archive, archive.getinfo(actual), total_state)
             parsed = _parse_model_xml(norm, raw)
             models[norm] = parsed
             lower_map[norm.lower()] = norm
@@ -891,15 +917,16 @@ def parse_slicer_markers(echoes: Iterable[str]) -> Dict[str, Any]:
                     raise ValueError("Malformed solid region: bounds must be increasing")
                 solid_regions.append((xmin, ymin, xmax, ymax))
 
-    messages: List[str] = []
+    marker_notes: List[str] = []
     if plates is not None:
-        messages.append(f"Multi-plate: Plate {plates['current']}/{plates['count']}")
+        marker_notes.append(f"Multi-plate: Plate {plates['current']}/{plates['count']}")
     if solid_regions:
-        messages.append(f"Solid infill: {len(solid_regions)} region(s)")
+        marker_notes.append(f"Solid infill: {len(solid_regions)} region(s)")
     return {
         "plates": plates,
         "solid_regions": solid_regions,
-        "user_echo": messages + user_echo,
+        "user_echo": user_echo,
+        "marker_notes": marker_notes,
     }
 
 
@@ -1433,15 +1460,13 @@ def _read_zip(data: bytes) -> Tuple[List[str], Dict[str, bytes]]:
     with archive:
         order: List[str] = []
         entries: Dict[str, bytes] = {}
+        total_state = [0]
         for info in archive.infolist():
             if info.is_dir():
                 continue
             name = info.filename
             order.append(name)
-            try:
-                entries[name] = archive.read(name)
-            except (KeyError, zipfile.BadZipFile, OSError):
-                raise ValueError("invalid_3mf")
+            entries[name] = _read_zip_member(archive, info, total_state)
         return order, entries
 
 
@@ -1646,14 +1671,6 @@ def _finalize_project_settings(
             clamped.append(_coerce_like(bound, item))
         result[key] = clamped if was_list else clamped[0]
     return result
-
-
-def _patch_planted_wipe_tower(
-    config: Dict[str, Any],
-    bundle: Mapping[str, Any],
-) -> Dict[str, Any]:
-    # Kept as a tiny compatibility hook; finalization already handles towers.
-    return config
 
 
 def _reposition_model_items(raw_3mf: bytes, area: Sequence[float]) -> bytes:

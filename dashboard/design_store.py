@@ -26,6 +26,8 @@ import sys
 import tempfile
 import threading
 import time
+from collections import OrderedDict
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from email.utils import formatdate
 from pathlib import Path
@@ -228,7 +230,7 @@ def _find_scad_path(design_dir: Path, name: str, root: Path) -> Optional[Path]:
 
 def _find_model_path(design_dir: Path, name: str, root: Path) -> Optional[Path]:
     exports = design_dir / "exports"
-    if exports.exists():
+    if exports.is_symlink() or exports.exists():
         _ensure_within(exports, root)
         if exports.is_dir():
             stls = []
@@ -542,14 +544,18 @@ def _public_render_metadata(metadata: Optional[Mapping[str, Any]]) -> Dict[str, 
     }
 
 
+MAX_RENDER_METADATA_ENTRIES = 64
 _METADATA_LOCK = threading.Lock()
-_RENDER_METADATA: Dict[Tuple[str, str], Dict[str, Any]] = {}
+_RENDER_METADATA: "OrderedDict[Tuple[str, str], Dict[str, Any]]" = OrderedDict()
 
 
 def _store_render_metadata(path: Path, etag: str, metadata: Mapping[str, Any]) -> None:
     key = (str(Path(path).resolve()), str(etag))
     with _METADATA_LOCK:
         _RENDER_METADATA[key] = copy.deepcopy(dict(metadata))
+        _RENDER_METADATA.move_to_end(key)
+        while len(_RENDER_METADATA) > MAX_RENDER_METADATA_ENTRIES:
+            _RENDER_METADATA.popitem(last=False)
 
 
 def _load_render_metadata(info: Mapping[str, Any]) -> Dict[str, Any]:
@@ -561,6 +567,7 @@ def _load_render_metadata(info: Mapping[str, Any]) -> Dict[str, Any]:
     with _METADATA_LOCK:
         stored = _RENDER_METADATA.get(key)
         if stored is not None:
+            _RENDER_METADATA.move_to_end(key)
             return copy.deepcopy(stored)
     return _default_render_metadata()
 
@@ -1045,6 +1052,19 @@ def render_preview(name: str, params: Optional[Mapping[str, Any]] = None) -> Dic
         openscad_engine.finish_preview(name, preview_token)
 
 
+def _parse_design_params(runner: Any, scad_path: Optional[Path], scad: str) -> List[Dict[str, Any]]:
+    native_param_json = None
+    if scad_path is not None and has_openscad():
+        try:
+            active_runner = runner if runner is not None else get_runner()
+            native_param_json = _native_design_params(active_runner, scad_path, scad)
+        except Exception:
+            native_param_json = None
+    if native_param_json is not None:
+        return scad_parser.merge_customizer_params(native_param_json, scad)
+    return scad_parser.parse_parameters(scad)
+
+
 def _save_response(
     name: str,
     source: str,
@@ -1053,8 +1073,11 @@ def _save_response(
     render_info: Dict[str, Any],
     meta: Dict[str, Any],
     metadata: Optional[Mapping[str, Any]] = None,
+    *,
+    params_public: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    params_public = scad_parser.public_parameters(scad_parser.parse_parameters(source))
+    if params_public is None:
+        params_public = scad_parser.public_parameters(scad_parser.parse_parameters(source))
     meta_view = metadata if isinstance(metadata, Mapping) else _default_render_metadata()
     try:
         stl_b64 = _encode_stl_base64(data, scad_saved=True, params=params_public)
@@ -1086,9 +1109,14 @@ def _render_and_promote_full(
     source_text: Optional[str] = None,
     params: Optional[Mapping[str, Any]] = None,
 ) -> Tuple[bytes, Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+    root = ctx["root"]
     exports_dir = ctx["design_dir"] / "exports"
+    if exports_dir.is_symlink():
+        raise DesignStoreError(400, "invalid_name", "Design exports path must not be a symlink.")
+    _ensure_within(exports_dir, root)
     exports_dir.mkdir(parents=True, exist_ok=True)
-    tmp_stl = exports_dir / f".render-{secrets.token_hex(8)}.stl"
+    export_path = _ensure_within(exports_dir / f"{name}.stl", root)
+    tmp_stl = _ensure_within(exports_dir / f".render-{secrets.token_hex(8)}.stl", root)
     scad_path = ctx["scad_path"]
     if source_text is None:
         source_text = _read_text_exact(scad_path) if scad_path and scad_path.is_file() else ""
@@ -1100,7 +1128,6 @@ def _render_and_promote_full(
             params or {},
             source_text=source_text,
         )
-        export_path = exports_dir / f"{name}.stl"
         os.replace(tmp_stl, export_path)
         data = result["stl"]
         metrics = result["metrics"]
@@ -1118,15 +1145,6 @@ def _render_and_promote_full(
         except OSError:
             pass
         raise
-
-
-def _render_and_promote(
-    name: str,
-    ctx: Dict[str, Any],
-    runner: Any,
-) -> Tuple[bytes, Dict[str, Any], Dict[str, Any]]:
-    data, metrics, render_info, _metadata = _render_and_promote_full(name, ctx, runner)
-    return data, metrics, render_info
 
 
 def _commit_design_source_locked(
@@ -1160,12 +1178,13 @@ def _commit_design_source_locked(
                     ctx, previous_source, source_tag=snapshot_tag, note=note
                 )
     _atomic_write_text(scad_path, scad)
-    public_params = scad_parser.public_parameters(scad_parser.parse_parameters(scad))
+    runner = get_runner()
+    public_params = scad_parser.public_parameters(_parse_design_params(runner, scad_path, scad))
     try:
         data, metrics, render_info, metadata = _render_and_promote_full(
             name,
             ctx,
-            get_runner(),
+            runner,
             source_text=scad,
         )
     except DesignStoreError as exc:
@@ -1176,7 +1195,16 @@ def _commit_design_source_locked(
         raise
     meta = model_meta(name)
     version_data = _list_versions_unlocked(ctx)
-    payload = _save_response(name, scad, data, metrics, render_info, meta, metadata)
+    payload = _save_response(
+        name,
+        scad,
+        data,
+        metrics,
+        render_info,
+        meta,
+        metadata,
+        params_public=public_params,
+    )
     payload["versions"] = version_data["versions"]
     payload["current_version"] = version_data["current_version"]
     return payload
@@ -2176,11 +2204,16 @@ def export_bambu_3mf(
     if scad_path is None or not scad_path.is_file():
         raise DesignStoreError(404, "no_source", f"No .scad source found for design '{name}'.")
     cleaned_params = _validate_param_overrides(params)
-    source_text = _read_text_exact(scad_path)
     runner = get_runner()
+    lock_ctx = (
+        _design_lock(name, ctx["root"])
+        if not ctx["readonly"] and ctx["root"] is not None
+        else nullcontext()
+    )
 
     plate_results: List[Dict[str, Any]] = []
-    with tempfile.TemporaryDirectory(prefix="hermes-3mf-export-") as tmp:
+    with lock_ctx, tempfile.TemporaryDirectory(prefix="hermes-3mf-export-") as tmp:
+        source_text = _read_text_exact(scad_path)
         tmp_dir = Path(tmp)
         first = _export_render_plate(
             runner,
@@ -2240,20 +2273,24 @@ def export_bambu_3mf(
                 }
             )
         stats, ordered_colors = _mesh_color_stats(plates_payload)
-        palette, mapping, monochrome = _build_global_palette(
-            stats,
-            ordered_colors,
-            source_has_color=scad_parser.source_has_explicit_color(source_text),
-        )
-        if len(palette) > MAX_BAMBU_FILAMENTS:
+        if len(ordered_colors) > MAX_BAMBU_FILAMENTS:
             raise DesignStoreError(
                 400,
                 "too_many_filaments",
                 f"At most {MAX_BAMBU_FILAMENTS} combined filaments are supported.",
             )
+        palette, mapping, monochrome = _build_global_palette(
+            stats,
+            ordered_colors,
+            source_has_color=scad_parser.source_has_explicit_color(source_text),
+        )
 
         bundle = None
-        machine_request = printer or default_printer()
+        raw_printer = printer.strip().lower() if isinstance(printer, str) else ""
+        if raw_printer in ("", "off", "none"):
+            machine_request = default_printer()
+        else:
+            machine_request = printer
         colors_for_bundle = [entry["color"] for entry in palette] if palette else []
         try:
             candidate = bambu_profiles.resolve_profile_bundle(
@@ -2280,12 +2317,17 @@ def export_bambu_3mf(
                         bed_size = (width, height)
                 except (TypeError, ValueError):
                     pass
+        effective_monochrome = (
+            monochrome
+            or single_spool
+            or (bundle is not None and len(bundle.get("filaments") or []) <= 1)
+        )
         try:
             raw_3mf = mesh_3mf.build_bambu_3mf(
                 plates_payload,
                 palette=palette,
                 mapping=mapping,
-                monochrome=monochrome,
+                monochrome=effective_monochrome,
                 name=name,
                 bed_size=bed_size,
             )

@@ -1043,9 +1043,13 @@ export function createViewerScene(viewportEl, callbacks = {}) {
 
     if (state.pickingMode === 'orbit' && !wasShift) return;
     if (!state.hasModel || state.subMeshes.length === 0) return;
-    const hits = raycaster
+    const rawHits = raycaster
       .intersectObjects(modelGroup.children, true)
       .filter(hit => hit.object && hit.object.isMesh && hit.object.userData && hit.object.userData.isModelMesh);
+    const hits =
+      state.section && state.section.active
+        ? rawHits.filter(hit => clipPlane.distanceToPoint(hit.point) >= -1e-4)
+        : rawHits;
     if (hits.length === 0) return;
     const modelPoint = worldPointToModel(hits[0].point).toArray();
     if (typeof handlers.onSurfaceHit === 'function') {

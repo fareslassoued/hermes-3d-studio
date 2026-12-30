@@ -221,21 +221,6 @@ class _ProfileCatalog:
         self.resolved_cache[category][name] = resolved
         return resolved
 
-    def find_entry(self, category: str, name: Any) -> Optional[Dict[str, Any]]:
-        if not isinstance(name, str):
-            return None
-        wanted = name.strip()
-        if not wanted:
-            return None
-        wanted_lower = wanted.lower()
-        for entry in self.entries[category]:
-            if entry["name"] == wanted or entry["stem"] == wanted:
-                return entry
-        for entry in self.entries[category]:
-            if entry["name"].lower() == wanted_lower or entry["stem"].lower() == wanted_lower:
-                return entry
-        return None
-
 
 def resolve_profile_dict(index: Dict[str, Dict[str, Any]], name: str) -> Dict[str, Any]:
     """Recursively flatten an ``inherits`` chain (parents first) without mutation."""
@@ -426,75 +411,64 @@ def _compact(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", text.lower())
 
 
-def _machine_tokens(entry: Mapping[str, Any], settings: Mapping[str, Any]) -> set:
-    name = str(entry.get("name") or settings.get("name") or "")
-    model = str(settings.get("printer_model") or _extract_model(settings, name))
-    tokens = {
-        name.lower(),
-        str(entry.get("stem") or "").lower(),
-        model.lower(),
-        _compact(name),
-        _compact(model),
-    }
-    return {token for token in tokens if token}
-
-
 def _compatibility_condition_matches(condition: str, machine_identifiers: Mapping[str, str]) -> Optional[bool]:
     """Return True/False when recognized, or None if the condition is opaque."""
     text = condition.strip()
     if not text:
         return True
-    recognized = False
     model = machine_identifiers.get("model_lower", "")
     name = machine_identifiers.get("name_lower", "")
-    # Equality comparisons: printer_model == "A1"
-    for match in re.finditer(
-        r'(printer_model|printer_settings_id)\s*(==|!=)\s*["\']([^"\']+)["\']',
-        text,
-        flags=re.IGNORECASE,
-    ):
-        recognized = True
-        field, op, value = match.group(1), match.group(2), match.group(3).strip().lower()
-        target = model if "model" in field.lower() else name
-        equals = target == value or target == _compact(value) or value in target
-        if op == "==" and not equals:
-            return False
-        if op == "!=" and equals:
-            return False
-    # Regex comparisons: printer_model =~ /(A1|A1 mini)/
-    for match in re.finditer(
-        r'(printer_model|printer_settings_id)\s*=~\s*/([^/]+)/',
-        text,
-        flags=re.IGNORECASE,
-    ):
-        recognized = True
-        field, pattern = match.group(1), match.group(2)
-        target = model if "model" in field.lower() else name
-        try:
-            if re.search(pattern, target, flags=re.IGNORECASE) is None:
-                return False
-        except re.error:
-            if pattern.lower() not in target:
-                return False
-    for match in re.finditer(
-        r'(printer_model|printer_settings_id)\s*=~\s*["\']([^"\']+)["\']',
-        text,
-        flags=re.IGNORECASE,
-    ):
-        recognized = True
-        field, pattern = match.group(1), match.group(2)
-        target = model if "model" in field.lower() else name
-        try:
-            if re.search(pattern, target, flags=re.IGNORECASE) is None:
-                return False
-        except re.error:
-            if pattern.lower() not in target:
-                return False
-    if recognized:
+    branches = re.split(r"\s*(?:\|\||\bor\b)\s*", text, flags=re.IGNORECASE)
+    any_recognized = False
+    for branch in branches:
+        terms = re.split(r"\s*(?:&&|\band\b)\s*", branch, flags=re.IGNORECASE)
+        branch_recognized = False
+        branch_ok = True
+        for term in terms:
+            eq_match = re.search(
+                r'(printer_model|printer_settings_id)\s*(==|!=)\s*["\']([^"\']+)["\']',
+                term,
+                flags=re.IGNORECASE,
+            )
+            if eq_match:
+                branch_recognized = True
+                any_recognized = True
+                field, op, value = (
+                    eq_match.group(1),
+                    eq_match.group(2),
+                    eq_match.group(3).strip().lower(),
+                )
+                target = model if "model" in field.lower() else name
+                equals = target == value or _compact(target) == _compact(value)
+                if op == "==" and not equals:
+                    branch_ok = False
+                elif op == "!=" and equals:
+                    branch_ok = False
+                continue
+            rx_match = re.search(
+                r'(printer_model|printer_settings_id)\s*=~\s*(?:/([^/]+)/|["\']([^"\']+)["\'])',
+                term,
+                flags=re.IGNORECASE,
+            )
+            if rx_match:
+                branch_recognized = True
+                any_recognized = True
+                field = rx_match.group(1)
+                pattern = rx_match.group(2) or rx_match.group(3) or ""
+                target = model if "model" in field.lower() else name
+                try:
+                    if re.search(pattern, target, flags=re.IGNORECASE) is None:
+                        branch_ok = False
+                except re.error:
+                    if pattern.lower() != target:
+                        branch_ok = False
+        if branch_recognized and branch_ok:
+            return True
+    if any_recognized:
+        return False
+    if model and model == text.lower():
         return True
-    if model and model in text.lower():
-        return True
-    if name and name in text.lower():
+    if name and name == text.lower():
         return True
     return None
 
@@ -721,21 +695,20 @@ def _match_machine(catalog: _ProfileCatalog, requested: Any) -> _MachineSummary:
     if not isinstance(requested, str) or not requested.strip():
         raise ValueError("A printer machine name or shorthand is required.")
     raw = requested.strip()
+    lowered = raw.lower()
+    # Direct match on raw index entries first so cyclic inheritance errors propagate
+    # instead of being masked as "Unknown Bambu Lab printer".
+    for entry in catalog.entries["machine"]:
+        if entry["name"] == raw or entry["stem"] == raw:
+            settings = catalog.resolve("machine", entry["name"])
+            return _MachineSummary(entry, settings, catalog)
+    for entry in catalog.entries["machine"]:
+        if entry["name"].lower() == lowered or entry["stem"].lower() == lowered:
+            settings = catalog.resolve("machine", entry["name"])
+            return _MachineSummary(entry, settings, catalog)
     summaries = _build_machine_summaries(catalog)
     if not summaries:
         raise ValueError("No Bambu Lab machine profiles were found.")
-    # Exact name/stem match.
-    for entry in catalog.entries["machine"]:
-        if entry["name"] == raw or entry["stem"] == raw:
-            summary = summaries.get(entry["name"])
-            if summary is not None:
-                return summary
-    lowered = raw.lower()
-    for entry in catalog.entries["machine"]:
-        if entry["name"].lower() == lowered or entry["stem"].lower() == lowered:
-            summary = summaries.get(entry["name"])
-            if summary is not None:
-                return summary
     compact = _compact(raw)
     alias_tokens: List[str]
     if compact in ("a1mini", "mini"):
@@ -933,7 +906,7 @@ def resolve_profile_bundle(
             }
         )
 
-    if single_spool:
+    if single_spool or not parsed_trays:
         add_filament(
             default_filament_name,
             default_filament_settings,
@@ -965,22 +938,13 @@ def resolve_profile_bundle(
                     default_filament_settings,
                     color,
                 )
-    elif parsed_trays and not raw_colors:
+    else:
         add_filament(
             default_filament_name,
             default_filament_settings,
             parsed_trays[0]["color"],
             parsed_trays[0]["raw"],
         )
-    elif not raw_colors or len(raw_colors) <= 1:
-        add_filament(
-            default_filament_name,
-            default_filament_settings,
-            raw_colors[0] if raw_colors else None,
-        )
-    else:
-        for color in raw_colors:
-            add_filament(default_filament_name, default_filament_settings, color)
 
     machine_public = summary.to_public()
     return {

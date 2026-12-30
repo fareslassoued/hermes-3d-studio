@@ -606,44 +606,39 @@ def merge_customizer_params(
             native_type = entry.get("type")
             if isinstance(native_type, str):
                 lowered = native_type.strip().lower()
-                if lowered in ("color", "vector") and param.get("type") != lowered:
-                    param["type"] = lowered
-                elif (
-                    lowered == "color"
-                    and isinstance(param.get("value"), str)
-                    and _COLOR_HEX_RE.fullmatch(param["value"])
-                ):
+                if lowered == "color" and param.get("type") != "color":
                     param["type"] = "color"
         merged.append(param)
 
-    # Include vector/color literals that the lossless rewrite parser skips.
+    # Include scalar color literals emitted natively, while omitting non-scalar
+    # vector params that lack lossless rewrite spans and break Apply/Save.
     for name, entry in native.items():
         if name in seen:
             continue
         initial = entry.get("initial")
         native_type = entry.get("type")
         lowered = native_type.strip().lower() if isinstance(native_type, str) else ""
-        is_vector = lowered == "vector" or isinstance(initial, list)
         is_color = lowered == "color" or (
             isinstance(initial, str) and _COLOR_HEX_RE.fullmatch(initial) is not None
         )
-        if not (is_vector or is_color):
+        if not is_color:
             continue
-        param = {
-            "name": name,
-            "value": copy.deepcopy(initial),
-            "type": "vector" if is_vector else "color",
-            "section": entry.get("group") if isinstance(entry.get("group"), str) else None,
-            "comment": _native_text(entry),
-            "min": _normalize_number(entry.get("min")),
-            "max": _normalize_number(entry.get("max")),
-            "step": _normalize_number(entry.get("step")),
-            "unit": entry.get("unit") if isinstance(entry.get("unit"), str) else None,
-            "options": _native_options(entry),
-            "value_start": None,
-            "value_end": None,
-        }
-        merged.append(param)
+        merged.append(
+            {
+                "name": name,
+                "value": copy.deepcopy(initial),
+                "type": "color",
+                "section": entry.get("group") if isinstance(entry.get("group"), str) else None,
+                "comment": _native_text(entry),
+                "min": _normalize_number(entry.get("min")),
+                "max": _normalize_number(entry.get("max")),
+                "step": _normalize_number(entry.get("step")),
+                "unit": entry.get("unit") if isinstance(entry.get("unit"), str) else None,
+                "options": _native_options(entry),
+                "value_start": None,
+                "value_end": None,
+            }
+        )
     return merged
 
 

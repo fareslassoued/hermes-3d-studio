@@ -241,7 +241,7 @@ def test_resolve_profile_dict_inherits_cycles_and_missing(profiles):
         profiles.resolve_profile_dict(index, "does_not_exist")
 
 
-def test_resolve_profile_bundle_shorthands_defaults_and_trays(profiles, profile_root):
+def test_resolve_profile_bundle_shorthands_defaults_and_trays(profiles, profile_root, tmp_path):
     mini = profiles.resolve_profile_bundle("a1-mini", roots=[profile_root])
     assert mini["machine"]["name"] == "Bambu Lab A1 mini 0.4 nozzle"
     assert mini["machine"]["area"] == [0, 0, 180, 180]
@@ -313,8 +313,34 @@ def test_resolve_profile_bundle_shorthands_defaults_and_trays(profiles, profile_
         colors=["#FF0000", "#0000FF"],
         roots=[profile_root],
     )
-    assert len(multi_no_trays["filaments"]) == 2
-    assert [f["color"] for f in multi_no_trays["filaments"]] == ["#FF0000", "#0000FF"]
+    assert len(multi_no_trays["filaments"]) == 1
+    assert multi_no_trays["colors"] == ["#FF0000"]
+
+    # Cyclic machine inheritance propagates cleanly instead of masking as unknown.
+    cyc_root = tmp_path / "cyclic-profiles"
+    (cyc_root / "machine").mkdir(parents=True)
+    (cyc_root / "process").mkdir(parents=True)
+    (cyc_root / "filament").mkdir(parents=True)
+    (cyc_root / "machine" / "cyc_a.json").write_text(
+        json.dumps({"name": "Cyclic A", "inherits": "Cyclic B", "instantiation": "true"}),
+        encoding="utf-8",
+    )
+    (cyc_root / "machine" / "cyc_b.json").write_text(
+        json.dumps({"name": "Cyclic B", "inherits": "Cyclic A", "instantiation": "true"}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="[Cc]ycl"):
+        profiles.resolve_profile_bundle("Cyclic A", roots=[cyc_root])
+
+    # compatible_printers_condition handles || and avoids substring matches ("a1" vs "a1 mini").
+    a1_ids = {"model_lower": "bambu lab a1", "name_lower": "bambu lab a1 0.4 nozzle"}
+    mini_ids = {"model_lower": "bambu lab a1 mini", "name_lower": "bambu lab a1 mini 0.4 nozzle"}
+    cond_or = 'printer_model == "Bambu Lab A1" || printer_model == "Bambu Lab P1S"'
+    assert profiles._compatibility_condition_matches(cond_or, a1_ids) is True
+    assert profiles._compatibility_condition_matches(cond_or, mini_ids) is False
+
+    # scripts/bambu_settle.py must never invoke subprocess with shell=True.
+    assert "shell=True" not in SCRIPT_PATH.read_text(encoding="utf-8")
 
     with pytest.raises((KeyError, ValueError)):
         profiles.resolve_profile_bundle("unknown-printer", roots=[profile_root])
@@ -394,23 +420,29 @@ def test_cli_profiles_settle_and_slice(profiles, profile_root, tmp_path):
         f"""#!{sys.executable}
 import json
 import sys
+import zipfile
 from pathlib import Path
 
 args = sys.argv[1:]
 outdir = Path(args[args.index("--outputdir") + 1])
 export = args[args.index("--export-3mf") + 1]
 outdir.mkdir(parents=True, exist_ok=True)
-(outdir / export).write_bytes(b"gcode3mf")
-(outdir / "plate_1.gcode").write_text("; total layer number: 77\\n", encoding="utf-8")
-(outdir / "result.json").write_text(
-    json.dumps({{
-        "error_string": "Success.",
-        "warning_message": "tiny warning",
-        "sliced_plates": [{{"total_predication": 900}}],
-        "filaments": [{{"total_used_g": 4.25}}],
-    }}),
-    encoding="utf-8",
-)
+if export == "template.3mf":
+    with zipfile.ZipFile(outdir / export, "w") as zf:
+        zf.writestr("3D/3dmodel.model", '<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources/><build/></model>')
+        zf.writestr("Metadata/project_settings.config", json.dumps({{"print_settings_id": "0.20mm Standard @BBL A1 mini", "printer_settings_id": "Bambu Lab A1 mini 0.4 nozzle"}}))
+else:
+    (outdir / export).write_bytes(b"gcode3mf")
+    (outdir / "plate_1.gcode").write_text("; total layer number: 77\\n", encoding="utf-8")
+    (outdir / "result.json").write_text(
+        json.dumps({{
+            "error_string": "Success.",
+            "warning_message": "tiny warning",
+            "sliced_plates": [{{"total_predication": 900}}],
+            "filaments": [{{"total_used_g": 4.25}}],
+        }}),
+        encoding="utf-8",
+    )
 """,
         encoding="utf-8",
     )

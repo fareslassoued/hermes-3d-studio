@@ -2531,10 +2531,11 @@ async function export3mf() {
   updateActionButtons();
   showLoading('Exporting 3MF…');
   try {
-    const result = await api('export-3mf', {
-      design: designName,
-      printer: state.printerProfileId
-    });
+    const payload = { design: designName };
+    if (state.printerProfileId && state.printerProfileId !== 'off') {
+      payload.printer = state.printerProfileId;
+    }
+    const result = await api('export-3mf', payload);
     if (state.design !== designName) return;
     if (!result || typeof result.data_base64 !== 'string' || !result.data_base64) {
       throw makeError({
@@ -2757,6 +2758,7 @@ function backToCurrent() {
 
 async function restorePreviewedVersion() {
   if (!state.design || !state.previewingVersion || state.busy) return;
+  renderCoalescer.cancel();
   const designName = state.design;
   const versionId = state.previewingVersion.id;
   state.busy = true;
@@ -3315,6 +3317,7 @@ function adoptSavedScadOnError(scad, params) {
 
 async function saveDesign() {
   if (!state.design || state.readonly || state.busy) return;
+  renderCoalescer.cancel();
   state.busy = true;
   updateActionButtons();
   showLoading('Saving…');
@@ -3364,6 +3367,7 @@ async function saveDesign() {
 
 async function saveSource() {
   if (!state.design || state.readonly || state.busy) return;
+  renderCoalescer.cancel();
   const scad = sourceEditor.value;
   state.busy = true;
   updateActionButtons();

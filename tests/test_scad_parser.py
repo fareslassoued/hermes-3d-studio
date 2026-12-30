@@ -343,8 +343,7 @@ unused = 1;
     assert merged["unused"]["value"] == 1
     assert merged["color_a"]["type"] == "color"
     assert merged["color_a"]["comment"] == "Accent color"
-    assert merged["axes"]["type"] == "vector"
-    assert merged["axes"]["value"] == [1, 2, 3]
+    assert "axes" not in merged
 
 
 def test_merge_enriches_native_options_and_offsets(parser):

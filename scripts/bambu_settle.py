@@ -212,7 +212,23 @@ def _cmd_settle(args: argparse.Namespace) -> int:
     output_path = Path(args.output)
     if output_path.parent and str(output_path.parent) not in ("", "."):
         output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_bytes(settled)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{output_path.name}.",
+        suffix=".tmp",
+        dir=str(output_path.parent if str(output_path.parent) else Path(".")),
+    )
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(settled)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, output_path)
+    except BaseException:
+        try:
+            Path(tmp_name).unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     summary = {
         "ok": True,
         "output": str(args.output),
@@ -296,7 +312,7 @@ def _cmd_slice(args: argparse.Namespace) -> int:
             data,
             bundle=bundle,
             overrides=overrides,
-            cli_path=None,
+            cli_path=cli_path,
             bed_type=args.bed_type,
         )
         settled_path.write_bytes(settled)
@@ -317,14 +333,7 @@ def _cmd_slice(args: argparse.Namespace) -> int:
             "text": True,
             "timeout": 600,
         }
-        if os.name == "nt":
-            completed = subprocess.run(
-                build_windows_command(command),
-                shell=True,
-                **run_kwargs,
-            )
-        else:
-            completed = subprocess.run(command, shell=False, **run_kwargs)
+        completed = subprocess.run(command, shell=False, **run_kwargs)
         returncode = completed.returncode
 
     result: Dict[str, Any] = {}

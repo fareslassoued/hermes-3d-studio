@@ -327,24 +327,46 @@ _CANCEL_LOCK = threading.Lock()
 _CANCEL_TARGETS: Dict[int, Callable[[], None]] = {}
 
 
-def _kill_process(proc: subprocess.Popen[Any]) -> None:
-    try:
-        if os.name == "posix":
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        else:
-            proc.kill()
-    except Exception:
+def _kill_process(
+    proc: subprocess.Popen[Any],
+    proc_lock: Optional[threading.Lock] = None,
+    state: Optional[Dict[str, bool]] = None,
+) -> None:
+    lock = proc_lock if proc_lock is not None else threading.Lock()
+    with lock:
+        if state is not None and state.get("reaped"):
+            return
+        if proc.poll() is not None:
+            return
         try:
-            proc.kill()
+            if os.name == "posix":
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
+        except ProcessLookupError:
+            return
         except Exception:
-            pass
+            try:
+                if proc.poll() is None:
+                    proc.kill()
+            except Exception:
+                pass
 
 
-def _reap_process(proc: subprocess.Popen[Any]) -> None:
+def _reap_process(
+    proc: subprocess.Popen[Any],
+    proc_lock: Optional[threading.Lock] = None,
+    state: Optional[Dict[str, bool]] = None,
+) -> None:
     try:
         proc.wait(timeout=2)
     except Exception:
         pass
+    finally:
+        if state is not None:
+            lock = proc_lock if proc_lock is not None else threading.Lock()
+            with lock:
+                state["reaped"] = True
 
 
 def _drain_pipe(stream: Any, chunks: list) -> None:
@@ -481,10 +503,14 @@ class OpenScadRunner:
                 f"Unable to run OpenSCAD: {exc.strerror or exc}"
             )
 
+        proc_lock = threading.Lock()
+        proc_state = {"reaped": False}
         cancel_id = id(cancel_event) if cancel_event is not None else None
         if cancel_event is not None:
             with _CANCEL_LOCK:
-                _CANCEL_TARGETS[id(cancel_event)] = lambda: _kill_process(proc)
+                _CANCEL_TARGETS[cancel_id] = lambda: _kill_process(proc, proc_lock, proc_state)
+            if cancel_event.is_set():
+                _kill_process(proc, proc_lock, proc_state)
 
         stdout_chunks: list = []
         stderr_chunks: list = []
@@ -504,23 +530,23 @@ class OpenScadRunner:
             while proc.poll() is None:
                 if cancel_event is not None and cancel_event.is_set():
                     canceled = True
-                    _kill_process(proc)
+                    _kill_process(proc, proc_lock, proc_state)
                     break
                 if time.perf_counter() >= deadline:
                     timed_out = True
-                    _kill_process(proc)
+                    _kill_process(proc, proc_lock, proc_state)
                     break
                 time.sleep(0.025)
             if not canceled and not timed_out:
                 if cancel_event is not None and cancel_event.is_set():
                     canceled = True
-            _reap_process(proc)
-            out_thread.join(timeout=2)
-            err_thread.join(timeout=2)
         finally:
             if cancel_id is not None:
                 with _CANCEL_LOCK:
                     _CANCEL_TARGETS.pop(cancel_id, None)
+            _reap_process(proc, proc_lock, proc_state)
+            out_thread.join(timeout=2)
+            err_thread.join(timeout=2)
 
         if canceled:
             try:

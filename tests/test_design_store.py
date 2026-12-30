@@ -1363,8 +1363,7 @@ def test_commit_design_source_caches_3mf_preview_metadata(ds, workspace_env, mon
     assert len(result["preview_parts"]) == 2
     assert result["plates"] == {"param": "Plate", "count": 2, "current": 1}
     assert result["warnings"] == ["watch wall thickness"]
-    assert result["echo"][0] == "Multi-plate: Plate 1/2"
-    assert any("Solid infill: 1 region(s)" == item for item in result["echo"])
+    assert result["echo"] == ['"hello"']
     assert any("hello" in item for item in result["echo"])
 
     # Cached metadata is returned by model_json without re-rendering.
@@ -1761,7 +1760,7 @@ def test_export_bambu_3mf_geometry_profile_settling_and_cap(
     assert config["printer_settings_id"] == "Bambu Lab A1 0.4 nozzle"
     assert config["print_settings_id"] == "0.20mm Standard @BBL A1 - Copy"
     assert config["curr_bed_type"] == "Textured PEI Plate"
-    assert len(config["filament_colour"]) == 2
+    assert len(config["filament_colour"]) == 1
     assert config["wipe_tower_x"] == ["250", "250"] or config["wipe_tower_x"] == ["250"]
 
     listed = ds.list_bambu_profiles()
@@ -1815,3 +1814,136 @@ def test_bambu_studio_cli_ignores_nonexistent_env_path(ds, tmp_path, monkeypatch
     monkeypatch.setenv("BAMBU_STUDIO_PATH", str(tmp_path / "missing-bambu-studio"))
     monkeypatch.setattr(ds.shutil, "which", lambda _name: None)
     assert ds._bambu_studio_cli() is None
+
+
+def test_export_bambu_3mf_rejects_over_9_combined_colors(ds, workspace_env, monkeypatch):
+    write_design(workspace_env, "rainbow", scad='color("#FF0000") cube(10);\n')
+    ten_colors = [f"#{i * 20:02X}1020" for i in range(10)]
+    verts = []
+    tris = []
+    colors = []
+    for idx, color in enumerate(ten_colors):
+        base = idx * 3
+        x = float(idx * 5)
+        verts.extend([x, 0.0, 0.0, x + 1.0, 0.0, 0.0, x, 1.0, 0.0])
+        tris.extend([base, base + 1, base + 2])
+        colors.append(color)
+    mesh_payload = {"verts": verts, "tris": tris, "colors": colors}
+
+    class TenColorRunner:
+        def capabilities(self):
+            return {"manifold": True, "export_3mf": True, "export_param": False}
+
+        def render_file(self, scad_path, out_path, params=None, fmt=None, timeout=None, cancel_event=None):
+            import zipfile as _zf
+
+            color_xml = "".join(f'<color color="{c}FF"/>' for c in ten_colors)
+            v_xml = "".join(
+                f'<vertex x="{verts[i]}" y="{verts[i + 1]}" z="{verts[i + 2]}"/>'
+                for i in range(0, len(verts), 3)
+            )
+            t_xml = "".join(
+                f'<triangle v1="{tris[i * 3]}" v2="{tris[i * 3 + 1]}" v3="{tris[i * 3 + 2]}" pid="1" p1="{i}"/>'
+                for i in range(len(ten_colors))
+            )
+            model = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+                f'<resources><colorgroup id="1">{color_xml}</colorgroup>'
+                f'<object id="2" type="model"><mesh><vertices>{v_xml}</vertices>'
+                f'<triangles>{t_xml}</triangles></mesh></object></resources>'
+                '<build><item objectid="2"/></build></model>'
+            )
+            with _zf.ZipFile(out_path, "w") as archive:
+                archive.writestr("3D/3dmodel.model", model)
+            return {"elapsed_ms": 1, "backend": "manifold", "fmt": "3mf", "warnings": [], "echo": []}
+
+    monkeypatch.setattr(ds, "get_runner", lambda: TenColorRunner())
+    monkeypatch.setenv("BAMBU_PROFILES_ROOT", "/nonexistent-profiles-root")
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.export_bambu_3mf("rainbow", as_json=True)
+    assert excinfo.value.status == 400
+    assert excinfo.value.code == "too_many_filaments"
+
+
+def test_export_bambu_3mf_single_spool_omits_paint_color_and_off_uses_default(
+    ds, workspace_env, tmp_path, monkeypatch
+):
+    write_design(workspace_env, "twocolor", scad='color("#FF0000") cube(10);\n')
+    monkeypatch.setattr(ds, "get_runner", lambda: Colored3mfRunner())
+    profiles_root = tmp_path / "profiles"
+    _write_export_profiles(profiles_root)
+    monkeypatch.setenv("BAMBU_PROFILES_ROOT", str(profiles_root))
+    monkeypatch.delenv("BAMBU_STUDIO_PATH", raising=False)
+    monkeypatch.setenv("BAMBU_MODEL", "a1")
+
+    res = ds.export_bambu_3mf("twocolor", printer="off", single_spool=True, as_json=True)
+    assert res["settle_tier"] == "profile_json"
+    import io as _io
+    import zipfile as _zipfile
+
+    zf = _zipfile.ZipFile(_io.BytesIO(base64.b64decode(res["data_base64"])))
+    model_xml = zf.read("3D/Objects/object_1.model").decode("utf-8")
+    assert "paint_color=" not in model_xml
+
+
+def test_render_metadata_cache_is_bounded(ds, tmp_path):
+    with ds._METADATA_LOCK:
+        ds._RENDER_METADATA.clear()
+    for i in range(ds.MAX_RENDER_METADATA_ENTRIES + 12):
+        ds._store_render_metadata(tmp_path / f"m{i}.stl", f"etag-{i}", {"echo": [str(i)]})
+    with ds._METADATA_LOCK:
+        assert len(ds._RENDER_METADATA) == ds.MAX_RENDER_METADATA_ENTRIES
+        assert (str((tmp_path / "m0.stl").resolve()), "etag-0") not in ds._RENDER_METADATA
+
+
+def test_render_and_promote_rejects_symlinked_exports_dir(ds, workspace_env, tmp_path, monkeypatch):
+    design_dir = write_design(workspace_env, "symexp", scad="cube(10);\n")
+    outside = tmp_path / "outside-exports"
+    outside.mkdir()
+    exports_link = design_dir / "exports"
+    if exports_link.exists():
+        import shutil as _shutil
+
+        _shutil.rmtree(exports_link)
+    exports_link.symlink_to(outside)
+    monkeypatch.setattr(ds, "get_runner", lambda: Colored3mfRunner())
+    with pytest.raises(ds.DesignStoreError) as excinfo:
+        ds.save_design("symexp", {})
+    assert excinfo.value.status == 400
+    assert excinfo.value.code == "invalid_name"
+
+
+def test_save_design_merges_native_param_metadata(ds, workspace_env, monkeypatch):
+    write_design(workspace_env, "nat", scad="width = 10;\ncube(width);\n")
+    base_runner = Colored3mfRunner()
+
+    class NativeParamRunner:
+        def capabilities(self):
+            return {"manifold": True, "export_3mf": True, "export_param": True}
+
+        def render_file(self, *args, **kwargs):
+            return base_runner.render_file(*args, **kwargs)
+
+        def export_params(self, scad_path, source):
+            return {"parameters": [{"name": "width", "caption": "Native Width", "group": "Dims"}]}
+
+    monkeypatch.setattr(ds, "get_runner", lambda: NativeParamRunner())
+    monkeypatch.setattr(ds, "has_openscad", lambda: True)
+    saved = ds.save_design("nat", {"width": 12})
+    width_param = next(p for p in saved["params"] if p["name"] == "width")
+    assert width_param["comment"] == "Native Width"
+    assert width_param["section"] == "Dims"
+
+
+def test_kill_process_after_reap_is_noop(ds):
+    import subprocess as _subprocess
+    import threading as _threading
+
+    proc = _subprocess.Popen([sys.executable, "-c", "pass"])
+    proc_lock = _threading.Lock()
+    state = {"reaped": False}
+    ds.openscad_engine._reap_process(proc, proc_lock, state)
+    assert state["reaped"] is True
+    # Calling _kill_process after reap must be a safe no-op.
+    ds.openscad_engine._kill_process(proc, proc_lock, state)

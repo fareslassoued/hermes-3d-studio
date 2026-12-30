@@ -254,14 +254,17 @@ def test_parse_slicer_markers_forms_and_errors():
         (10.0, 10.0, 20.0, 20.0),
     ]
     assert parsed["user_echo"] == [
+        '"hello world"',
+    ]
+    assert parsed["marker_notes"] == [
         "Multi-plate: Plate 1/3",
         "Solid infill: 2 region(s)",
-        '"hello world"',
     ]
     fallback = mesh.parse_slicer_markers(['"pi:plates", "Stage", 2, 2'])
     assert fallback["plates"] == {"param": "Stage", "count": 2, "current": 2}
     assert fallback["solid_regions"] == []
-    assert fallback["user_echo"] == ["Multi-plate: Plate 2/2"]
+    assert fallback["user_echo"] == []
+    assert fallback["marker_notes"] == ["Multi-plate: Plate 2/2"]
 
     for bad in (
         ['["3d:plates", "Plate", 0, 1]'],
@@ -557,3 +560,12 @@ with zipfile.ZipFile(target, "w") as archive:
     assert config["wall_loops"] == "4"
     assert "wall_loops" in config["different_settings_to_system"][0]
     assert config["wipe_tower_x"] == ["170", "170"]
+
+
+def test_read_3mf_rejects_oversized_decompressed_member(mesh, monkeypatch):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("3D/3dmodel.model", "<model>" + ("A" * 2048) + "</model>")
+    monkeypatch.setattr(mesh, "MAX_ZIP_ENTRY_BYTES", 256)
+    with pytest.raises(ValueError, match="maximum decompressed size"):
+        mesh.read_3mf(buf.getvalue())
