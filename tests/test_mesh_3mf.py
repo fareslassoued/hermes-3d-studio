@@ -725,3 +725,23 @@ def test_settle_profile_json_preserves_bambu_ns_and_normalizes_filament_arrays(m
     assert config["filament_ids"] == ["GFA00", "GFA01"]
     assert config["nozzle_temperature"] == ["220", "210"]
     assert config["empty_list_key"] == ["", "val"]
+
+
+def test_unpack_3mf_collapses_openscad_default_cut_color_when_uncolored(mesh):
+    verts, tris, _ = cube_data((0, 0, 0), (10, 10, 10))
+    data = simple_3mf(
+        verts,
+        tris,
+        triangle_pids=[0] * 6 + [1] * 6,
+        colors=["#F9D72C", "#9DCB51"],
+    )
+
+    uncolored = mesh.unpack_3mf(data, source_has_color=False)
+    assert uncolored["monochrome"] is True
+    assert uncolored["palette"] == []
+    assert len(uncolored["preview_parts"]) == 1
+
+    explicit = mesh.unpack_3mf(data, source_has_color=True)
+    assert explicit["monochrome"] is False
+    assert len(explicit["palette"]) == 2
+    assert {entry["color"] for entry in explicit["palette"]} == {"#F9D72C", "#9DCB51"}

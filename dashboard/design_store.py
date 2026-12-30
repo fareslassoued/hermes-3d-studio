@@ -2150,10 +2150,8 @@ def _build_global_palette(
 ) -> Tuple[List[Dict[str, Any]], Dict[str, str], bool]:
     if not stats:
         return [], {}, True
-    if (
-        len(stats) == 1
-        and next(iter(stats)) == mesh_3mf.DEFAULT_3MF_COLOR
-        and not source_has_color
+    if not source_has_color and all(
+        color in mesh_3mf.DEFAULT_3MF_COLORS for color in stats
     ):
         return [], {}, True
     ranked = sorted(

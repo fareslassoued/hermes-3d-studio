@@ -1978,3 +1978,25 @@ def test_kill_process_after_reap_is_noop(ds):
     assert state["reaped"] is True
     # Calling _kill_process after reap must be a safe no-op.
     ds.openscad_engine._kill_process(proc, proc_lock, state)
+
+
+def test_export_bambu_3mf_collapses_openscad_cut_color_when_uncolored(
+    ds, workspace_env, tmp_path, monkeypatch
+):
+    write_design(workspace_env, "uncolored-cut", scad="difference() { cube(10); cylinder(d=3, h=12); }\n")
+    monkeypatch.setattr(
+        ds,
+        "get_runner",
+        lambda: Colored3mfRunner(colors=("#F9D72C", "#9DCB51")),
+    )
+    monkeypatch.setenv("BAMBU_PROFILES_ROOT", str(tmp_path / "no-profiles"))
+    monkeypatch.delenv("BAMBU_STUDIO_PATH", raising=False)
+
+    res = ds.export_bambu_3mf("uncolored-cut", as_json=True)
+    assert res["palette"] == []
+    import io as _io
+    import zipfile as _zipfile
+
+    zf = _zipfile.ZipFile(_io.BytesIO(base64.b64decode(res["data_base64"])))
+    model_xml = zf.read("3D/Objects/object_1.model").decode("utf-8")
+    assert "paint_color=" not in model_xml

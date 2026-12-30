@@ -481,3 +481,98 @@ else:
         "error_string": "Success.",
         "warning_message": "tiny warning",
     }
+
+
+def test_filters_machine_model_and_non_presets_prefers_04_and_isolates_env_override(
+    profiles, tmp_path, monkeypatch
+):
+    root = tmp_path / "BBL"
+    write_json(
+        root / "machine" / "fdm_machine_base.json",
+        {
+            "name": "fdm_machine_base",
+            "type": "machine",
+            "instantiation": "false",
+            "printable_area": ["0x0", "256x0", "256x256", "0x256"],
+            "printable_height": "256",
+        },
+    )
+    # Non-selectable machine_model entry (no nozzle / unpaired).
+    write_json(
+        root / "machine" / "Bambu Lab A1.json",
+        {
+            "name": "Bambu Lab A1",
+            "type": "machine_model",
+            "inherits": "fdm_machine_base",
+        },
+    )
+    write_json(
+        root / "machine" / "Bambu Lab A1 0.2 nozzle.json",
+        {
+            "name": "Bambu Lab A1 0.2 nozzle",
+            "type": "machine",
+            "inherits": "fdm_machine_base",
+            "printer_model": "Bambu Lab A1",
+            "nozzle_diameter": ["0.2"],
+        },
+    )
+    write_json(
+        root / "machine" / "Bambu Lab A1 0.4 nozzle.json",
+        {
+            "name": "Bambu Lab A1 0.4 nozzle",
+            "type": "machine",
+            "inherits": "fdm_machine_base",
+            "printer_model": "Bambu Lab A1",
+            "nozzle_diameter": ["0.4"],
+        },
+    )
+    write_json(
+        root / "process" / "0.20mm Standard @BBL A1.json",
+        {
+            "name": "0.20mm Standard @BBL A1",
+            "type": "process",
+            "compatible_printers": [
+                "Bambu Lab A1 0.4 nozzle",
+                "Bambu Lab A1 0.2 nozzle",
+            ],
+            "layer_height": "0.2",
+        },
+    )
+    write_json(
+        root / "filament" / "filament_id_map.json",
+        {"GFA00": "Bambu PLA Basic"},
+    )
+    write_json(
+        root / "filament" / "Bambu PLA Basic @BBL A1.json",
+        {
+            "name": "Bambu PLA Basic @BBL A1",
+            "type": "filament",
+            "filament_id": "GFA00",
+            "compatible_printers": [
+                "Bambu Lab A1 0.4 nozzle",
+                "Bambu Lab A1 0.2 nozzle",
+            ],
+        },
+    )
+
+    summary = profiles.list_profiles(roots=[root])
+    machine_names = [m["machine"] for m in summary["machines"]]
+    assert "Bambu Lab A1" not in machine_names
+    assert machine_names == [
+        "Bambu Lab A1 0.2 nozzle",
+        "Bambu Lab A1 0.4 nozzle",
+    ]
+    assert summary["filaments"] == ["Bambu PLA Basic @BBL A1"]
+
+    for shorthand in ("a1", "a1-p1s-x1c"):
+        bundle = profiles.resolve_profile_bundle(shorthand, roots=[root])
+        assert bundle["machine"]["name"] == "Bambu Lab A1 0.4 nozzle"
+    explicit = profiles.resolve_profile_bundle("Bambu Lab A1 0.2 nozzle", roots=[root])
+    assert explicit["machine"]["name"] == "Bambu Lab A1 0.2 nozzle"
+
+    # Explicit BAMBU_PROFILES_ROOT must not fall back to $HOME Flatpak paths.
+    fake_home = tmp_path / "fake-home"
+    flatpak_root = fake_home / ".var/app/com.bambulab.BambuStudio/config/BambuStudio/profiles/BBL"
+    flatpak_root.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", lambda: fake_home)
+    assert profiles.discover_profile_roots({"BAMBU_PROFILES_ROOT": str(tmp_path / "missing")}) == []

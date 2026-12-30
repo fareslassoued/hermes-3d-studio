@@ -34,6 +34,7 @@ def _candidate_roots(env: Mapping[str, str] | None) -> List[Path]:
                     candidates.append(Path(part).expanduser())
         else:
             candidates.append(expanded)
+        return candidates
     if os.name == "nt":
         candidates.extend(
             [
@@ -154,6 +155,19 @@ def _is_abstract(data: Mapping[str, Any]) -> bool:
     return False
 
 
+def _is_selectable(category: str, data: Mapping[str, Any]) -> bool:
+    if _is_abstract(data):
+        return False
+    name = data.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return False
+    declared_type = data.get("type")
+    if isinstance(declared_type, str) and declared_type.strip():
+        if declared_type.strip().lower() != category:
+            return False
+    return True
+
+
 def _profile_name(data: Mapping[str, Any], path: Path) -> str:
     name = data.get("name")
     if isinstance(name, str) and name.strip():
@@ -199,7 +213,7 @@ class _ProfileCatalog:
                         self.indexes[category][name] = raw
                     if path.stem and path.stem not in self.indexes[category]:
                         self.indexes[category][path.stem] = raw
-                    if _is_abstract(raw):
+                    if not _is_selectable(category, raw):
                         continue
                     if name in seen_names:
                         continue
@@ -728,7 +742,11 @@ def _match_machine(catalog: _ProfileCatalog, requested: Any) -> _MachineSummary:
 
     entries = sorted(
         summaries.values(),
-        key=lambda summary: summary.name,
+        key=lambda summary: (
+            0 if (summary.process and summary.filament) else 1,
+            0 if summary.nozzle == "0.4" else 1,
+            summary.name,
+        ),
     )
     for token in alias_tokens:
         # Prefer an exact model match so "a1" never selects "a1 mini".

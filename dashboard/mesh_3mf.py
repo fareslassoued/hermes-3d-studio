@@ -24,6 +24,8 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 DEFAULT_3MF_COLOR = "#F9D72C"
+DEFAULT_3MF_CUT_COLOR = "#9DCB51"
+DEFAULT_3MF_COLORS = frozenset({DEFAULT_3MF_COLOR, DEFAULT_3MF_CUT_COLOR})
 DEFAULT_STL_COLOR = "#C0C0C0"
 MAX_ZIP_ENTRY_BYTES = 128 * 1024 * 1024
 MAX_ZIP_TOTAL_BYTES = 256 * 1024 * 1024
@@ -756,6 +758,12 @@ def unpack_3mf(
     if len(colors) < len(triangles):
         colors.extend([DEFAULT_3MF_COLOR] * (len(triangles) - len(colors)))
     colors = colors[: len(triangles)]
+    if (
+        not source_has_color
+        and colors
+        and all(color in DEFAULT_3MF_COLORS for color in colors)
+    ):
+        colors = [DEFAULT_3MF_COLOR] * len(colors)
     mesh = {"verts": mesh["verts"], "tris": mesh["tris"], "colors": colors}
 
     stats: Dict[str, Dict[str, float]] = {}
